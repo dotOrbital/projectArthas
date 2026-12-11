@@ -1,12 +1,12 @@
 # projectArthas
 
-Scores a WoW dungeon run. New here? Start with [what the app does for you](docs/APP-GUIDE.md), then
+Scores a WoW dungeon run. New here? Read the [overview](docs/OVERVIEW.md) or [what the app does for you](docs/APP-GUIDE.md), then
 the [guide](docs/GUIDE.md) for setup, what it tracks and
 how the grade works, or [First run](docs/FIRST-RUN.md) once it's installed. It merges two data sources:
 
 - **projectArthas** (the addon: its source is in `addon/dips-Score` here; copy that folder into
   `Interface/AddOns/`, it needs no other add-on; `/dscore` opens its settings, and `/dscore status`,
-  `start`, `stop`, `mark`, `watch`, `button`, `clear` and `char` do the rest): what you pressed and when. That
+  `start`, `stop`, `mark`, `watch`, `button`, `clear`, `char` and `probe` do the rest): what you pressed and when. That
   covers key vs click, key holds, movement, cast starts, finishes, refusals and interrupts, and
   combat start and end. It saves to `WTF/.../SavedVariables/dips-Score.lua` on `/reload` or logout.
   The add-on's folder, its saved files and `%APPDATA%\dips-score` keep the old name, so nothing saved is lost.
@@ -208,6 +208,8 @@ hero figure behind the title, the plate names the one thing worth changing (or w
 is hidden when there is nothing to say. Then Signature (melee included), Role mix, Where you fight, and
 How you fight, five rows that suit your role (or PvP). Hands (keys against clicks, presses per minute,
 refused presses; needs a recorded run) is a closed drawer and reaches the plate only when badly wrong.
+Where your time goes gives your Player Type (Huntmaster, Errant, Delver, Merchant Prince and others) from
+the hours the add-on counts, and Trade under it your auction house time, items sold and profit.
 All traits lists every trait with its tier and what it counts; hover one to see how it is worked out. A new tier gets the page's one
 ring. Chips compare with days 16 to 30. Character sheet is a closed drawer under it: your gear by item
 level and rarity, your stats and how much of each your gear gives, what each ability did for your damage, talents and Legacy. Earlier keeps each 15-day block with its title once it has left
@@ -215,7 +217,8 @@ the current window, never rewritten; blocks under 10 fights aren't kept.
 
 Titles are made by fixed rules, with no AI: the best trait gives the epithet, your talent tree the class
 noun, and where you fight the end ("Bane of Beasts", "of the Arathi Highlands"). Two traits at tier 2
-or better can make a named title ("the Lone Storm"). Fights from older versions lack some data until you
+or better can make a named title ("the Lone Storm"). Benefactor counts the strangers you buffed, healed
+or cleansed, and Lifegiver your revives. Fights from older versions lack some data until you
 press **Add fights from my old combat logs** in Settings, which also adds fights from while the app was
 closed. [All traits, epithets and named titles](docs/GUIDE.md#how-the-profile-makes-your-title).
 
@@ -296,18 +299,23 @@ key).
 In `%APPDATA%\dips-score`: `weights.json`, `classes.json` and `names.json` (yours), `removed.json` (the visits and
 fights you deleted), `fights.jsonl` (the last 5000 fights) and `spells.json` (a spell book per character), `market.json` (lowest auction prices from your scans, 30 days), `webprices.json` (prices from the web),
 `profile_history.json` (the Profile page's Earlier blocks) and
-`profile_runs.json` (its run figures, kept 60 days).
+`profile_runs.json` (its run figures, kept 60 days). `help.jsonl` holds what you did for other players, without their names, and `errors.log` any error the app
+ran into and carried on past (it starts over past 1 MB).
 `spells.json` replaced `cooldowns.json`, which is no longer read; the `replay` command learns the spell books again
 from your old combat logs. `cache\analysis` holds every run analysed, one file each (a few MB a run, up to about
 60 MB for the longest: about 350 MB for 25 runs); it is safe to delete, as the runs are analysed again when next opened.
 
 ## Upgrading from an older version
 
-Close the game and start it again once: `/reload` doesn't load the add-on's new file (`Types.lua`). Then, in
+Close the game and start it again once: `/reload` doesn't load the add-on's new files (`Types.lua`, `Sheet.lua`,
+`Life.lua`, `Probe.lua`). Then, in
 Settings, press **Add fights from my old combat logs** once (or run `replay`) before relying on the Profile's
 Earlier: saved fights whose logs you still have get their difficulty and chances, and with 0.18.0 their help (press it once
 more then). 15-day blocks with fights summed up before 0.18.0 aren't saved until then, and not at all once a newer
 block has been saved. The runs are analysed again.
+
+0.23.1 counts instant and channelled heals, so runs are scored again. 0.24.0 needs add-on 0.7.1 for the levels
+beside names, and Trade needs add-on 0.7.0.
 
 ## Layout
 

@@ -7,7 +7,7 @@ spent the boss fight lit up on your bar. Then it grades the run from S to F and 
 three things worth fixing first.
 
 This page covers what the app is, what it records and how, how the grade comes from those
-records, and what it offers each role and class. The [reference guide](GUIDE.md) has every
+records, and what it offers each role and class. The [overview](OVERVIEW.md) is the short version, the [reference guide](GUIDE.md) has every
 threshold and formula, and [First run](FIRST-RUN.md) walks you to your first scorecard.
 
 ## Contents
@@ -48,6 +48,8 @@ add-on.
 - A card that slides in over the game about 2 seconds after each kill, with one sentence about the
   fight ("Killed by Defias Pillager: Fireball for 412." or "Clean fight: 94% of the damage that
   was possible."), and your biggest gap.
+- How much of each run you spent in combat, beside your range over your last five runs. It is
+  information, not points.
 - A row for every damage cooldown you own, in every fight, with how many casts would have fit, how
   many you made, and roughly how much damage the gap cost.
 - A danger box when you drop under 35% health, listing the hits and the defensives you had ready
@@ -69,7 +71,8 @@ Python, a terminal or any packages: everything the app needs is inside it.
 2. It asks where the game is. Pick the `_forever_` folder, the one with `Logs`, `WTF` and
    `Interface` in it. If the folder has no `WTF` inside, the installer warns you before it goes on.
 3. Choose whether you want a desktop icon. The app is in the Start menu as "projectArthas" either way.
-4. Setup puts the add-on into the game's `Interface/AddOns/` folder too. Restart the game if it was open.
+4. Setup puts the add-on into the game's `Interface/AddOns/` folder too. If the game was open, close it
+   completely and start it again: `/reload` doesn't load new add-on files.
 5. Log in to the game and type `/dscore watch`, then press a few abilities with keys and a few
    with the mouse. Chat prints "key" or "click" for each one, which confirms the add-on is working.
 
@@ -319,7 +322,13 @@ most recently. It needs 10 fights in those 15 days.
   and Talents and Legacy your points.
 - Earlier, at the foot, keeps each 15-day block once it has left the current window, with the title you
   had then, never rewritten. A block under 10 fights isn't kept. The app saves them in
-  `profile_history.json` and `profile_runs.json` in its data folder.
+  `profile_history.json` and `profile_runs.json` in its data folder, with your Player Type for each.
+- Where your time goes is how you spent your hours, from what the add-on counts: hunting, questing,
+  dungeons, raids, PvP, professions, the auction house and mail, travelling and in town. The part furthest
+  over its own bar names your Player Type, such as Huntmaster, Delver or Merchant Prince. It needs 5 hours
+  of play, and time away is left out.
+- Trade, under it, is your auction house: time with it open, items in your sale mails, and profit or loss,
+  with profit per hour. No item, buyer or price is saved, and gold stays off your title and Share.
 - In a narrow window the columns stack and All traits shuts.
 
 Titles come from fixed rules, with no AI. Each trait is one figure of your fights, scored between two
@@ -335,7 +344,8 @@ and named title.
 What counts: you are alone with no group, no more than 10% of your damage done by others and no more
 than 10% of the damage you took healed by players outside your group. Help for others leaves out
 yourself and your pets. A close call is health under 35% that you answered with a defensive within 10
-seconds, or that you could have. Feign Death is not a death. Fights saved by an older version lack
+seconds, or that you could have. Benefactor counts the strangers you buffed, healed or cleansed, once a
+day each and without names, and Lifegiver your revives. Feign Death is not a death. Fights saved by an older version lack
 some of this until you press **Add fights from my old combat logs** in Settings, which also adds fights
 you played while the app was closed.
 

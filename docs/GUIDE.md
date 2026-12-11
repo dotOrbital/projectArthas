@@ -17,7 +17,7 @@ It has two parts that work together:
   log and shows a card for each fight about 2 seconds after the kill.
 
 It is built for the Forever client (Interface 16001, the `_forever_` install folder) and needs no
-other add-on.
+other add-on. For a shorter tour, read the [overview](OVERVIEW.md).
 
 ## Contents
 
@@ -136,8 +136,8 @@ again.
 
 ### Upgrading from an older version
 
-1. The add-on has a new file, `Types.lua`. Close the game completely and start it again the first
-   time: `/reload` alone doesn't load a new file.
+1. The add-on gains new files from time to time (`Types.lua`, `Sheet.lua`, `Life.lua`, `Probe.lua`). Close the
+   game completely and start it again the first time: `/reload` alone doesn't load a new file.
 2. In the app, open Settings and press **Add fights from my old combat logs** once, before you rely on
    Earlier on the Profile page. It sums up again every saved fight whose combat log is still in the Logs
    folder, so old fights get their difficulty (dungeon or raid) and their chances. The runs are analysed
