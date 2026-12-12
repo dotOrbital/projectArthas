@@ -62,9 +62,10 @@ from ..model.deaths import feigns
 from ..model.roster import clean_name
 from ..scoring import usable
 from ..scoring.classes import DEFENSIVES
-from ..scoring.metrics import NEXT_SWING, WAND, auto_running, clip, count_hit, gaps, hit_table, swing_stats, \
-    total, union
-from ..sources.combatlog import TYPE_GUARDIAN, TYPE_PET, Event
+from ..scoring.metrics import ENERGY, ENERGY_GCD, NEXT_SWING, WAND, auto_running, clip, count_hit, gaps, hit_table, \
+    swing_stats, total, union
+from ..sources.combatlog import TYPE_GUARDIAN, TYPE_PET, Event, is_my_pet
+from ..sources.spelldata import channel_duration
 from . import readiness
 from .tracker import NOT_HOSTILE as NOT_FIGHTING
 from .tracker import FightData, affiliation, is_foe, is_group
@@ -221,10 +222,17 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
     counts earlier fights within one average item level of this one. types: enemy name -> creature type (dipsScoreDB.types)"""
     start, end = f.start, f.end or f.start
     dur = max(0.1, _rel(end, start))
-    pets = {e.dst for e in f.events if e.event == "SPELL_SUMMON" and e.src == me}
+    pets = {e.dst for e in f.events if e.event == "SPELL_SUMMON" and e.src == me and e.dst}
+    for e in f.events:
+        if e.info and e.info.owner_guid == me and e.info.guid and e.info.guid != me:
+            pets.add(e.info.guid)
+        if is_my_pet(e.src, e.src_flags):
+            pets.add(e.src)
+        if is_my_pet(e.dst, e.dst_flags):
+            pets.add(e.dst)
 
-    def mine(guid: str) -> bool:
-        return guid == me or guid in pets or (guid.startswith(("Pet-", "Creature-")) and guid in pets)
+    def mine(guid: str, flags: int = 0) -> bool:
+        return guid == me or guid in pets or is_my_pet(guid, flags)
 
     def other(src: str, e: Event) -> bool:
         """the event's target is a friendly unit other than src, no pet or guardian, and not one of yours when src is you"""
@@ -266,7 +274,7 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
     costs: dict[str, list[int]] = defaultdict(list)
     # the group: other players with you, their pets, what they did
     party: dict[str, str] = {}
-    owner: dict[str, str] = {}
+    owner: dict[str, str] = {p: o for p, o in getattr(f, "party_pets", {}).items() if o != me}
     party_dmg: Counter = Counter()
     party_heal: Counter = Counter()
     party_heal_others: Counter = Counter()
@@ -309,6 +317,8 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
                 party[g] = clean_name(n)
         if ev == "SPELL_SUMMON" and e.src in party:
             owner[e.dst] = e.src
+        if e.info and e.info.owner_guid in party and e.info.guid and e.info.guid != e.info.owner_guid:
+            owner[e.info.guid] = e.info.owner_guid
         who_p = e.src if e.src in party else owner.get(e.src)
         if who_p:
             if ev.endswith("_DAMAGE") and not ev.endswith("_LANDED") and is_foe(e.dst, e.dst_flags):
@@ -317,17 +327,17 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
                 party_heal[who_p] += max(0, e.amount - e.overheal)
                 if other(who_p, e):
                     party_heal_others[who_p] += max(0, e.amount - e.overheal)
-        elif e.dst in f.foes and e.src not in f.foes and not mine(e.src) and ev.endswith("_DAMAGE") \
+        elif e.dst in f.foes and e.src not in f.foes and not mine(e.src, e.src_flags) and ev.endswith("_DAMAGE") \
                 and not ev.endswith("_LANDED") and not is_group(e.src, e.src_flags) \
                 and (e.src.startswith(("Player-", "Pet-")) or
                      e.src.startswith("Creature-") and not is_foe(e.src, e.src_flags)):
             outside += e.amount
-        elif e.dst == me and ev.endswith("_HEAL") and not mine(e.src) and e.src.startswith(("Player-", "Pet-")) \
+        elif e.dst == me and ev.endswith("_HEAL") and not mine(e.src, e.src_flags) and e.src.startswith(("Player-", "Pet-")) \
                 and not is_group(e.src, e.src_flags):
             outside_heal += max(0, e.amount - e.overheal)
         if ev == "UNIT_DIED" and e.dst in party and id(e) not in feigned:
             party_deaths.append((t, party[e.dst]))
-        if mine(e.src):
+        if mine(e.src, e.src_flags):
             name = e.spell_name or "Melee"
             if e.src != me:
                 name += " (pet)"
@@ -444,11 +454,18 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
                        key=lambda r: r["damage"], reverse=True)
 
     # ---- what the excuses need (see readiness.py)
+    gcd = ENERGY_GCD if power_type == ENERGY else GCD
     bars = []
-    for t, sid, _, began, _ in casts:
-        if sid not in AUTO:
-            a = began if began is not None else t
-            bars.append((a, max(t, a + GCD)))
+    non_auto = [(t, sid, began) for t, sid, _, began, _ in casts if sid not in AUTO]
+    for idx, (t, sid, began) in enumerate(non_auto):
+        a = began if began is not None else t
+        ch = channel_duration(sid)
+        if ch and began is None:
+            nxt = non_auto[idx + 1][0] if idx + 1 < len(non_auto) else dur
+            end_bar = min(dur, nxt, t + ch)
+            bars.append((a, max(t + gcd, end_bar)))
+        else:
+            bars.append((a, max(t, a + gcd)))
     ctx = readiness.Context(
         dur=dur, moving=readiness.moving_intervals(pos), power=power_abs,
         start_power=power_abs[0][1] if power_abs else None, cc=cc, bars=bars,
@@ -517,16 +534,17 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
             gaps_idle.append((cur, a))
         cur = max(cur, b)
     priced = []                   # per gap with resource, its time not excused (moving, cc, lull)
+    excused_iv = union(ctx.moving + ctx.cc + ctx.lulls)
     for a, b in gaps_idle:
         p_then = next((pw for t, pw in reversed(power) if t <= a), first_power)
         low = typical_cost and p_then is not None and p_then < 0.08
         if low:
             idle_out += b - a
             continue
-        excused = sum(max(0.0, min(b, y) - max(a, x)) for x, y in ctx.moving + ctx.cc + ctx.lulls)
+        excused = sum(max(0.0, min(b, y) - max(a, x)) for x, y in excused_iv)
         idle_moving += min(b - a, excused)
         idle_res += max(0.0, b - a - excused)
-        priced.append(gaps(ctx.moving + ctx.cc + ctx.lulls, [(a, b)], 0.0))
+        priced.append(gaps(excused_iv, [(a, b)], 0.0))
     has_filler = any(filler(e) for e in book.values())
 
     # ---- auto attacks
@@ -561,7 +579,9 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
     swing_res = min(swing_res, idle_res)
     swinging = total(clip(running, gaps_idle))
     spell_dps = (damage - sum(swing_dmg) - sum(shot_dmg)) / dur if dur else 0      # ability damage only
-    idle_lost = 0.5 * idle_res * spell_dps if has_filler else 0.0
+    cd_free_max = max((r["free"] for r in cd_rows if not r.get("held")), default=0.0)
+    idle_priced_s = max(0.0, idle_res - min(idle_res, cd_free_max))
+    idle_lost = 0.5 * idle_priced_s * spell_dps if has_filler else 0.0
 
     # ---- buffs on you: uptime over the fight
     buffs = []
@@ -628,10 +648,56 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
             and (ilvl is None or h.get("ilvl") is None or abs(h["ilvl"] - ilvl) <= 1)]
     best = max((h["dps"] for h in same), default=None)
 
+    # ---- healer dip-response figures for live overlay & Fight page (when healing_role)
+    healer_info = None
+    if healing_role:
+        oh = overheal / (heal + overheal) if heal + overheal else 0.0
+        party_hp: dict[str, list[tuple[float, float]]] = defaultdict(list)
+        party_hits: dict[str, list[float]] = defaultdict(list)
+        my_helps: dict[str, list[float]] = defaultdict(list)
+        for e in f.events:
+            et = _rel(e.ts, start)
+            if e.info and e.info.guid.startswith("Player-") and e.info.max_hp and (e.info.guid == me or e.info.guid in party):
+                party_hp[e.info.guid].append((et, e.info.hp_pct))
+            if e.dst in party_hp or e.dst == me or e.dst in party:
+                if e.event.endswith("_DAMAGE") and e.amount > 0:
+                    party_hits[e.dst].append(et)
+                if e.src == me and e.event in ("SPELL_HEAL", "SPELL_PERIODIC_HEAL", "SPELL_AURA_APPLIED"):
+                    if e.event != "SPELL_AURA_APPLIED" or "Shield" in (e.spell_name or ""):
+                        my_helps[e.dst].append(et)
+        responses: list[float | None] = []
+        for g, series in party_hp.items():
+            hits_g = party_hits.get(g, [])
+            helps_g = my_helps.get(g, [])
+            prev_hp = 1.0
+            for et, pct in series:
+                crossed = prev_hp >= 0.60 > pct
+                prev_hp = pct
+                if not crossed:
+                    continue
+                if not any(et - 3.0 <= ht <= et + 0.05 for ht in hits_g):
+                    continue
+                ans = next((ht - et for ht in helps_g if et - 0.05 <= ht <= et + 6.0), None)
+                if ans is None and dur - et < 6.0:
+                    continue  # fight ended before response cap
+                responses.append(max(0.0, ans) if ans is not None else None)
+        dips = len(responses)
+        missed = sum(1 for r in responses if r is None)
+        med = statistics.median([r if r is not None else 6.0 for r in responses]) if responses else None
+        healer_info = {
+            "dips": dips, "answered": dips - missed, "missed": missed,
+            "median": round(med, 2) if med is not None else None,
+            "overheal_share": round(oh, 3), "quiet": round(idle_res, 1),
+        }
+
     good, improve = [], []
     if healing_role:
         oh = overheal / (heal + overheal) if heal + overheal else 0
-        good.append(f"Healed {_fmt(heal)}" + (f" with only {oh:.0%} overhealing" if oh < 0.2 else ""))
+        if healer_info and healer_info["dips"] > 0:
+            good.append(f"{healer_info['answered']} of {healer_info['dips']} dips answered"
+                        f" (median {healer_info['median']:.1f} s) · {oh:.0%} overheal")
+        else:
+            good.append(f"Healed {_fmt(heal)}" + (f" with only {oh:.0%} overhealing" if oh < 0.2 else ""))
     if best is not None and dps > best:
         good.append(f"Beat your best on {target}: {dps:.0f} DPS ({dps - best:+.0f})")
     judged = [r for r in cd_rows if not r.get("held")]
@@ -704,7 +770,7 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
         "damage": damage, "dps": dps, "healing": heal, "overheal": overheal, "taken": total_taken,
         "lowest_hp": min((p for _, p in hp), default=None),
         "potential": potential, "efficiency": efficiency,
-        "healing_role": healing_role, "verdict": verdict,
+        "healing_role": healing_role, "healer": healer_info, "verdict": verdict,
         "opener": [c[2] for c in casts[:3]],       # your first three casts, in time order
         "best_before": best,
         "good": good[:4], "improve": [text for _, text in improve][:5],
@@ -778,5 +844,7 @@ def learn_cooldowns(f: FightData, me: str, book: dict[str, dict]) -> bool:
             new.add(name)
     for name in new:
         if v := owned(name, dmg, cast):
-            book[name]["avg"] = v / casts[name]
+            cur_avg = v / casts[name]
+            old_avg = book[name].get("avg") or 0
+            book[name]["avg"] = (old_avg * 0.7 + cur_avg * 0.3) if old_avg > 0 else cur_avg
     return bool(new)

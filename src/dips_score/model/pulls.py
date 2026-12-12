@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ..sources.combatlog import is_enemy, marker, npc_id
+from .casts import pets_of
 from .roster import Player
 from .run import Fight, RunData
 
@@ -79,7 +80,7 @@ class Pull:
 
 def find_enemies(rd: RunData, roster: dict[str, Player]) -> dict[str, Enemy]:
     # pets and guardians count as their owner (a hunter's pet pulling is the hunter's pull)
-    owners = {e.dst: e.src for e in rd.events if e.event == "SPELL_SUMMON" and e.src in roster}
+    owners = {pet: owner for owner, pets in pets_of(rd, roster).items() for pet in pets}
     enemies: dict[str, Enemy] = {}
     last_hit: dict[str, tuple[str, str]] = {}   # enemy -> (player, spell) of the last group hit on it
 

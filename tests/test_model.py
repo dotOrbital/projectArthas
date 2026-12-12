@@ -483,7 +483,7 @@ class DpsDamage(unittest.TestCase):
             score.load_weights(path)
         try:
             self.assertEqual(score.WEIGHTS["dps"]["Activity"], 30)
-            self.assertEqual((score.WEIGHTS["dps"]["Damage"], score.WEIGHTS["dps"]["Resource"]), (20, 5))
+            self.assertEqual((score.WEIGHTS["dps"]["Damage"], score.WEIGHTS["dps"]["Resource"]), (25, 5))
         finally:
             score.reset_weights()
 

@@ -48,6 +48,8 @@ class PlayerCard:
     cls: str | None = None          # the game's class token ("PALADIN"); None: not known
     who: str = ""                   # "Paladin 39", "Warrior" (level not recorded), "" (class not known)
     who_tip: str = ""               # where that comes from, when it's less than certain
+    saves_badge: str = ""           # "+2.5 SAVES" for non-healers who saved low teammates
+    saves_tip: str = ""
 
 
 @dataclass
@@ -108,6 +110,8 @@ def breakdown(pl, a) -> str:
             f"{'info only' if c.info_only else f'weight {c.weight:g}'} · {c.summary}" for c in card.categories]
     if card.bonus:
         out.append(f"Hybrid bonus +{card.bonus:.1f} · {card.bonus_note}")
+    if pl.saves_points > 0:
+        out.append(f"Saves bonus +{pl.saves_points:g} · {pl.saves_detail} (larger of saves and Patch Kit)")
     out += [f"{aw.title} {KIND[aw.good][-2:]} · {aw.stat}" for aw in pl.awards]
     return "\n".join(out)
 
@@ -145,7 +149,10 @@ def build_group(a) -> GroupView:
             minus=_split(pl.weaknesses), awards=[(aw.title, aw.good, f"{KIND[aw.good]}: {aw.blurb} {aw.stat}")
                                                  for aw in pl.awards],
             radar=list(r.values) if r else None, details=list(r.details) if r else None, points=pl.points,
-            score=pl.card.total, grade=pl.card.grade, breakdown=breakdown(pl, a), cls=p.cls, **_who(p)))
+            score=pl.card.total, grade=pl.card.grade, breakdown=breakdown(pl, a), cls=p.cls,
+            saves_badge=f"+{pl.saves_points:g} SAVES" if pl.saves_points > 0 else "",
+            saves_tip=f"Non-healer saves: {pl.saves_detail} (+1 under 35%, +0.5 under 60%, max +5)" if pl.saves_points > 0 else "",
+            **_who(p)))
     v.podium = v.cards[:3]
     v.average = average(a.radars) if a.radars else None
     names = {g: p.name for g, p in a.roster.items()}

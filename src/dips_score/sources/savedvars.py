@@ -5,7 +5,7 @@ The line format is defined at the top of dips-Score/Log.lua; times in Clock.lua.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import luadata
@@ -58,14 +58,26 @@ class Run:
     ended: int | None
     segments: list[Segment] = field(default_factory=list)
     parts: list[str] = field(default_factory=list)   # ids of the saved runs merged into this one
+    guid: str | None = None                          # recording player's exact GUID (Runs.lua)
 
     @property
     def end_estimate(self) -> int:
-        """when it ended (time()): saved, or worked out from its longest segment"""
+        """when it ended (time()): saved, or worked out from the latest anchored segment or longest segment"""
         if self.ended:
             return int(self.ended)
-        longest = max((s.lines[-1].t for s in self.segments if s.lines), default=0)
-        return self.started + int(longest / 1000)
+        best = self.started
+        for s in self.segments:
+            if not s.lines:
+                continue
+            last_t = s.lines[-1].t
+            if s.anchors:
+                a = s.anchors[-1]
+                est = int((a.wall + timedelta(milliseconds=last_t - a.ms)).timestamp())
+            else:
+                est = self.started + int(last_t / 1000)
+            if est > best:
+                best = est
+        return best
 
     @property
     def player_name(self) -> str:
@@ -117,6 +129,7 @@ def parse_runs(data: dict) -> list[Run]:
             id=str(r.get("id", "?")), char=str(r.get("char", "?")), zone=str(r.get("zone", "?")),
             kind=str(r.get("kind", "?")), difficulty=r.get("difficulty"), instance_id=r.get("instanceID"),
             started=int(r.get("started", 0)), ended=r.get("ended"),
+            guid=r.get("guid") if isinstance(r.get("guid"), str) else None,
         )
         for s in _as_list(r.get("segments")):
             if not isinstance(s, dict):

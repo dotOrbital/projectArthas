@@ -1,8 +1,6 @@
-# Design System Master File
+# Design System Master File (Advisory Only, Superseded by DESIGN.md)
 
-> **LOGIC:** When building a specific page, first check `design-system/pages/[page-name].md`.
-> If that file exists, its rules **override** this Master file.
-> If not, strictly follow the rules below.
+> **AUTHORITATIVE SOURCE:** [DESIGN.md](../../DESIGN.md) ("The Race Sheet", `Timeless` and `Classical` themes, `Barlow` / `Barlow Condensed` / `Caveat`) supersedes the advisory palette and typography candidates below. Keep `DESIGN.md` and `src/dips_score/ui/tokens.py` as the single source of truth.
 
 ---
 

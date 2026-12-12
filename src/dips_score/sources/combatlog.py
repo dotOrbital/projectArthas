@@ -35,7 +35,13 @@ MARKERS = {0x01: "Star", 0x02: "Circle", 0x04: "Diamond", 0x08: "Triangle",
 REACTION_HOSTILE = 0x40
 REACTION_FRIENDLY = 0x10
 TYPE_PLAYER, TYPE_NPC, TYPE_PET, TYPE_GUARDIAN = 0x400, 0x800, 0x1000, 0x2000
+AFFILIATION_MINE = 0x1
 AFFILIATION_OUTSIDER = 0x8
+
+
+def is_my_pet(guid: str, flags: int) -> bool:
+    """A pet or guardian belonging to the recording player (works even without SPELL_SUMMON or ACL)."""
+    return bool(guid) and (flags & 0xF) == AFFILIATION_MINE and bool(flags & (TYPE_PET | TYPE_GUARDIAN))
 
 
 def marker(bits: int) -> str | None:
@@ -81,6 +87,7 @@ class UnitInfo:
     ap: int = 0            # the log's own attack power: another number than the game's (see live/worth.py)
     sp: int = 0            # the game's spell power
     armor: int = 0
+    owner_guid: str = ""   # f[p + 1]: pet/guardian owner GUID when present (empty for 0000000000000000)
 
     @property
     def hp_pct(self) -> float:
@@ -186,10 +193,11 @@ def parse_line(line: str) -> Event | None:
     p += n
     if len(f) >= p + ADV_LEN and _GUID.match(f[p]) and _GUID.match(f[p + 1]):
         try:
+            owner = "" if f[p + 1] == "0000000000000000" else f[p + 1]
             e.info = UnitInfo(f[p], _int(f[p + 2]), _int(f[p + 3]), _int(f[p + 10]), _int(f[p + 11]),
                               _int(f[p + 12]), float(f[p + 14]), float(f[p + 15]), _int(f[p + 16]),
                               float(f[p + 17]), _int(f[p + 18]), _int(f[p + 13]), _int(f[p + 7]),
-                              _int(f[p + 4]), _int(f[p + 5]), _int(f[p + 6]))
+                              _int(f[p + 4]), _int(f[p + 5]), _int(f[p + 6]), owner)
             p += ADV_LEN
         except ValueError:
             e.info = None

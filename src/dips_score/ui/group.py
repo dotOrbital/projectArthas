@@ -245,8 +245,18 @@ class Standings(Tips):
                     tips.append((QRectF(cx, y, 16 + ww, 23.8), c.who_tip))
                 cx += 16 + ww + 10
             rw = text_at(p, rf, tok("mu"), cx, base, c.role)
+            tag_x = cx + rw + 10
             if c.you:
-                draw_tag(p, cx + rw + 10, y + 23.8 / 2, "you")
+                draw_tag(p, tag_x, y + 23.8 / 2, "you")
+                tag_x += 44
+            if c.saves_badge:
+                sf = font(11, 700, num=True, spacing=0.08)
+                sw = adv(sf, c.saves_badge) + 12
+                sr = QRectF(tag_x, y + (23.8 - 19) / 2, sw, 19)
+                p.fillRect(sr, tok("role-heal"))
+                line(p, sf, tok("plate-tx"), sr.x() + 6, sr.y() + 4, 11, c.saves_badge)
+                if c.saves_tip:
+                    tips.append((sr, c.saves_tip))
         y += 23.8 + 3
         y += wrapped(p, f, tok("tx2"), x, y, w, 14 * 1.4, c.reason)
         rows = [(True, s) for s in c.plus] + [(False, s) for s in c.minus]

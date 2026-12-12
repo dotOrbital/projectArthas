@@ -312,7 +312,10 @@ def build_records(pairs, today: date | None = None) -> tuple[list[Record], tuple
     n, last = len(sv), sv[-1][0]
     word = last_word(last.when, today)
     prior = max((v.score for v, _ in sv[:-1]), default=None)
-    top = next(iter(last.lost.items()), None)
+    last_a = sv[-1][1]
+    # Prefer the top fixable category (<85 with a tip) so Records agrees with Debrief's Fix plate.
+    fix_cats = {c.name for c, _ in last_a.card.points_lost() if c.tip and c.score < 85}
+    top = next(((k, v) for k, v in last.lost.items() if k in fix_cats), None) or next(iter(last.lost.items()), None)
     within = None
     if prior is not None and prior > last.score and top and last.score + top[1] > prior:
         within = (f"Best {prior:.0f} {grade(prior)}",

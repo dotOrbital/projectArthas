@@ -2,8 +2,29 @@
 local ADDON, ns = ...
 
 -- Newer clients hide some values from add-ons ("secret" values): they can be shown, not compared.
+-- Guard pattern shared with ForeverHUD/Lib/Secrets.lua.
+local issecretvalue = _G.issecretvalue
+local canaccessvalue = _G.canaccessvalue
+local issecrettable = _G.issecrettable
+local canaccesstable = _G.canaccesstable
+
 function ns.IsSecret(v)
-    return issecretvalue ~= nil and issecretvalue(v) or false
+    if v == nil or not issecretvalue then return false end
+    if not issecretvalue(v) then return false end
+    return not (canaccessvalue and canaccessvalue(v))
+end
+
+function ns.Readable(v)
+    if v == nil or ns.IsSecret(v) then return nil end
+    return v
+end
+
+function ns.SafeTable(t)
+    if type(t) ~= "table" then return nil end
+    if issecrettable and issecrettable(t) and not (canaccesstable and canaccesstable(t)) then
+        return nil
+    end
+    return t
 end
 
 function ns.CharKey()

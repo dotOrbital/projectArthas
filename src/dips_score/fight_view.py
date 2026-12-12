@@ -151,8 +151,12 @@ def _danger(d: dict) -> list[tuple[str, str]]:
 
 
 def _hero(d: dict, eff: float | None) -> tuple[str, str | None, str]:
-    """the big figure, its unit and caption: the efficiency; a healer's healing when there's none"""
+    """the big figure, its unit and caption: the efficiency; a healer's dip response or healing"""
     if d.get("healing_role"):
+        h = d.get("healer") or {}
+        if h.get("dips") and h.get("median") is not None:
+            n = h["dips"]
+            return f"{h['median']:.1f}", " s", f"median response to {n} dip{'s' if n != 1 else ''} · {h.get('overheal_share', 0):.0%} overheal"
         if eff is None:
             return _n(d["healing"]), None, "healed · mostly healing this fight"
         return f"{eff * 100:.0f}", "%", "mostly healing: damage you didn't do isn't counted"

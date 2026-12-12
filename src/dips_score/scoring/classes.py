@@ -19,8 +19,9 @@ from pathlib import Path
 DEFAULT_UPKEEP: dict[str, list[tuple[str, str]]] = {
     "WARRIOR": [("Battle Shout", "self"), ("Sunder Armor", "target"), ("Rend", "target"),
                 ("Demoralizing Shout", "target"), ("Thunder Clap", "target")],
-    "PALADIN": [("Seal of Righteousness", "self"), ("Seal of Command", "self"), ("Righteous Fury", "self"),
-                ("Holy Shield", "self")],
+    "PALADIN": [("Seal of Righteousness", "self"), ("Seal of Command", "self"),
+                ("Seal of Fury", "self"), ("Seal of Martyrdom", "self"),
+                ("Righteous Fury", "self"), ("Holy Shield", "self")],
     "HUNTER": [("Hunter's Mark", "target"), ("Serpent Sting", "target")],
     "ROGUE": [("Slice and Dice", "self"), ("Rupture", "target")],
     "PRIEST": [("Shadow Word: Pain", "target"), ("Devouring Plague", "target"), ("Inner Fire", "self")],
@@ -30,6 +31,10 @@ DEFAULT_UPKEEP: dict[str, list[tuple[str, str]]] = {
     "DRUID": [("Moonfire", "target"), ("Insect Swarm", "target"), ("Rake", "target"), ("Rip", "target")],
 }
 UPKEEP = {c: list(v) for c, v in DEFAULT_UPKEEP.items()}   # in use (load_upkeep fills it)
+# Mutually exclusive upkeep families: when 2+ buffs from one family are used in a run, union them into one row.
+UPKEEP_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
+    "PALADIN": {"Seal": ("Seal of Righteousness", "Seal of Command", "Seal of Fury", "Seal of Martyrdom")},
+}
 
 DEFAULT_DEFENSIVES: dict[str, list[str]] = {
     "WARRIOR": ["Shield Wall", "Last Stand"],

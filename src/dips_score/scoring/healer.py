@@ -25,7 +25,7 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 
 from ..model.run import RunData
-from ..sources.combatlog import REACTION_FRIENDLY, is_enemy
+from ..sources.combatlog import REACTION_FRIENDLY, is_enemy, is_my_pet
 from .metrics import Interval, clip, inside, total, union
 
 DIP_HP = 0.60
@@ -126,6 +126,7 @@ class HealerBase:
     deaths: list[tuple[float, str]] = field(default_factory=list)
     damage: list[tuple[float, str, int]] = field(default_factory=list)   # t, group member, amount to an enemy
     who: str | None = None         # the healer measured
+    healer_dead: list[Interval] = field(default_factory=list)
 
 
 def healer_base(rd: RunData, deaths: list[tuple[float, str]] | None = None, who: str | None = None) -> HealerBase:
@@ -178,6 +179,18 @@ def healer_base(rd: RunData, deaths: list[tuple[float, str]] | None = None, who:
         i = bisect_left(s, t + 0.01)
         return s[i - 1] if i and t - s[i - 1] <= 5.0 else t
 
+    pet_owner: dict[str, str] = {}
+    for e in rd.events:
+        if e.event == "SPELL_SUMMON" and e.src in b.party and e.dst:
+            pet_owner[e.dst] = e.src
+        if e.info and e.info.owner_guid in b.party and e.info.guid and e.info.guid != e.info.owner_guid:
+            pet_owner[e.info.guid] = e.info.owner_guid
+        if rd.player_guid in b.party:
+            if is_my_pet(e.src, e.src_flags):
+                pet_owner[e.src] = rd.player_guid
+            if is_my_pet(e.dst, e.dst_flags):
+                pet_owner[e.dst] = rd.player_guid
+
     for e in rd.events:
         t = rd.rel(e.ts)
         if e.info and e.info.guid in b.party and e.info.max_hp:
@@ -195,14 +208,24 @@ def healer_base(rd: RunData, deaths: list[tuple[float, str]] | None = None, who:
                 b.oom.append(t)
             if e.event == "SPELL_DISPEL":
                 b.dispels.append(t)
-        if e.src in b.party and e.event.endswith("_DAMAGE") and not e.event.endswith("_LANDED")                 and e.amount and is_enemy(e.dst, e.dst_flags):
-            b.damage.append((t, e.src, e.amount))
+        dmg_src = e.src if e.src in b.party else pet_owner.get(e.src)
+        if dmg_src and e.event.endswith("_DAMAGE") and not e.event.endswith("_LANDED") \
+                and e.amount and is_enemy(e.dst, e.dst_flags):
+            b.damage.append((t, dmg_src, e.amount))
         if deaths is None and e.event == "UNIT_DIED" and e.dst in b.party:
             b.deaths.append((t, b.party[e.dst]))
     if deaths is not None:
         b.deaths = list(deaths)
     for v in b.helps.values():
         v.sort()
+    healer_dead: list[Interval] = []
+    if me:
+        acts = [rd.rel(e.ts) for e in rd.events if e.src == me]
+        for dt, name in b.deaths:
+            if name == b.party.get(me):
+                i = bisect_left(acts, dt + 2.0)
+                healer_dead.append((dt, acts[i] if i < len(acts) else float("inf")))
+    b.healer_dead = healer_dead
     return b
 
 
@@ -268,7 +291,10 @@ def measure_healer(rd: RunData, windows: list[Interval] | None = None, base: Hea
             if d.response is None:
                 later = [p for tt, p in series if t < tt <= t + RESPONSE_CAP]
                 died = any(n == d.name and t <= dt <= t + RESPONSE_CAP for dt, n in hm.deaths)
-                d.covered = bool(later) and later[-1] >= DIP_HP and not died
+                win_end = next((e for a, e in windows if a <= t <= e), float("inf"))
+                ended_early = win_end < t + RESPONSE_CAP
+                healer_was_dead = any(da <= t + RESPONSE_CAP and t <= db for da, db in b.healer_dead)
+                d.covered = ended_early or healer_was_dead or (bool(later) and later[-1] >= DIP_HP and not died)
             hm.dips.append(d)
     hm.dips.sort(key=lambda d: d.start)
 

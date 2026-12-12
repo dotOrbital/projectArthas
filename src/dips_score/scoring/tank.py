@@ -105,7 +105,8 @@ def tank_base(rd: RunData, pulls, deaths: list[float], who: str | None = None) -
         if e.dst == me:
             b.on_tank.setdefault(e.src, []).append(t)
         elif _is_group(e.dst_flags):
-            if last.get(e.src, me) == me:
+            # Only count a pickup loss after the tank already held the mob (initial misses belong to Holding mobs).
+            if last.get(e.src) == me:
                 b.losses.append((t, e.src, e.src_name, e.dst, clean_name(e.dst_name)))
         else:
             continue

@@ -22,7 +22,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from ..model.run import AUTO_REPEAT, RunData, TLine
-from ..sources.combatlog import is_enemy
+from ..sources.combatlog import is_enemy, is_my_pet
+from ..sources.spelldata import NEXT_SWING_NAMES
 
 GCD = 1.5               # seconds; this client's global cooldown
 ENERGY_GCD = 1.0        # energy users (rogues, cat druids) have a shorter one
@@ -38,8 +39,8 @@ SPAM_COUNT = 3
 LOW_HP = 0.35
 WAND = 5019             # Shoot (wands): any cast stops it, so any cast clips a shot
 # next-swing abilities, by name: they replace your next swing (SPELL_DAMAGE instead of SWING_DAMAGE), so
-# their cast fills that swing's slot in the lost-swing count
-NEXT_SWING = frozenset({"Heroic Strike", "Cleave", "Raptor Strike", "Maul"})
+# their cast fills that swing's slot in the lost-swing count (includes Forever Holy Strike)
+NEXT_SWING = NEXT_SWING_NAMES
 
 Interval = tuple[float, float]
 
@@ -401,6 +402,16 @@ def measure(rd: RunData, windows: list[Interval] | None = None) -> Metrics:
     bars: list[Interval] = []         # every cast (not auto): its cast time or GCD
     starts: dict[int, float] = {}
     alive: dict[str, list[float]] = {}    # enemy guid -> [first, last] event time
+    my_pets = {e.dst for e in rd.events if e.event == "SPELL_SUMMON" and rd.mine(e) and e.dst}
+    for e in rd.events:
+        if e.info and me and e.info.owner_guid == me and e.info.guid and e.info.guid != me:
+            my_pets.add(e.info.guid)
+        if me and is_my_pet(e.src, e.src_flags):
+            my_pets.add(e.src)
+
+    def mine_or_pet(e) -> bool:
+        return rd.mine(e) or e.src in my_pets or (bool(me) and is_my_pet(e.src, e.src_flags))
+
     for e in events:
         t = rd.rel(e.ts)
         if e.info and e.info.guid == me and e.info.power_type == m.power_type:
@@ -440,14 +451,14 @@ def measure(rd: RunData, windows: list[Interval] | None = None) -> Metrics:
         if ev in ("SWING_DAMAGE", "SWING_MISSED") and rd.to_me(e) and e.src != me:
             count_hit(m.swings_taken, e)
         if ev.endswith("_DAMAGE") and not ev.endswith("_LANDED"):
-            if rd.mine(e):
+            if mine_or_pet(e):
                 m.damage += e.amount
             if rd.to_me(e):
                 m.damage_taken += e.amount
         elif ev.endswith("_HEAL") and rd.mine(e):
             m.healing += max(0, e.amount - e.overheal)
             m.overheal += e.overheal
-        elif ev == "PARTY_KILL" and rd.mine(e):
+        elif ev == "PARTY_KILL" and mine_or_pet(e):
             m.kills += 1
     if hp:
         m.lowest_hp = min(p for _, p in hp)

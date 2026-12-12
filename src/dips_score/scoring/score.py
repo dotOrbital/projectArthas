@@ -60,7 +60,7 @@ from .tank import PICKUP_CAP, TankMetrics
 from .upkeep import UpkeepMetrics
 
 ROLES = ("healer", "dps", "tank")
-RULES = 1       # raised when a run would score otherwise than before: the Profile doesn't mix them (live/profile_runs.py)
+RULES = 2       # raised when a run would score otherwise than before: the Profile doesn't mix them (live/profile_runs.py)
 
 TUNING = {
     # activity (dps): share of combat time casting, channeling, on the GCD or wanding
@@ -115,7 +115,7 @@ BONUS = "Hybrid bonus"   # not a category: its "weight" is the most points it ca
 DEFAULT_WEIGHTS = {
     "healer": {"Group health": 35, "Response": 35, "Efficiency": 20, "Casting": 10, "Movement": 0, "Input": 0,
                "Positioning": 0, "Pacing": 5, BONUS: 10},
-    "dps": {"Damage": 20, "Activity": 15, "Cooldowns": 10, "Interrupts": 10, "Casting": 10, "Movement": 10,
+    "dps": {"Damage": 25, "Activity": 10, "Cooldowns": 10, "Interrupts": 10, "Casting": 10, "Movement": 10,
             "Survival": 10, "Upkeep": 5, "Input": 5, "Resource": 5, "Positioning": 0, "Pacing": 5},
     "tank": {"Holding mobs": 25, "Pickups": 25, "Survival": 20, "Activity": 10, "Upkeep": 10, "Casting": 5,
              "Input": 5, "Movement": 0, "Interrupts": 0, "Cooldowns": 0, "Resource": 0,
@@ -265,12 +265,12 @@ def _shooter(m: Metrics) -> bool:
 
 
 def _pooling_casting(m: Metrics, w: float) -> Category:
-    """Casting for dps and tanks: a rage or energy user pressing before the power is there is
-    pooling, not a mistake"""
+    """Casting for dps and tanks: pressing early is mashing (judged in Input), and waiting for
+    rage or energy is pooling, not a mistake."""
     word = POWER_WORD.get(m.power_type)
     if word:
-        return _casting(m, w, {f"Not enough {word}"}, f"waiting for {word} doesn't")
-    return _casting(m, w)
+        return _casting(m, w, MASHING | {f"Not enough {word}"}, f"pressing early or waiting for {word} doesn't")
+    return _casting(m, w, MASHING)
 
 
 def _activity(m: Metrics, w: int) -> Category:
@@ -416,9 +416,10 @@ def _survival(m: Metrics, w: int) -> Category:
 def damage_category(mine: int, rel: float, secs: float, w: float) -> Category:
     """your damage; rel: it against an even split of the group's (group.py damage_share). On your own
     card and the group card."""
-    return Category("Damage", ramp(rel, TUNING["damage_zero"], TUNING["damage_full"]), w,
+    s = ramp(rel, TUNING["damage_zero"], TUNING["damage_full"])
+    return Category("Damage", s, w,
                     f"{mine:,} damage ({rel:.0%} of an even share, {mine / secs:.0f}/s)",
-                    "Damage was low: keep casting through the whole pull." if rel < 0.9 else None)
+                    "Damage was below target: keep casting through the whole pull." if s < 85 else None)
 
 
 def _chances(x: InterruptMetrics, zero: float, full: float, what: str, none: str,
@@ -553,7 +554,7 @@ def score_healer(m: Metrics, hm: HealerMetrics, pm: PositionMetrics | None = Non
         return Scorecard(0.0, "-", "healer", note="no combat log covers this run, so healing can't be judged")
     W = WEIGHTS["healer"]
     cats = healer_categories(hm)
-    cats.append(_casting(m, W["Casting"], MASHING))
+    cats.append(_casting(m, W["Casting"], MASHING | {"Not enough mana"}, "pressing early or OOM (in Efficiency) doesn't"))
     cats.append(_movement(m, W["Movement"]))
     cats.append(_input(m, W["Input"]))
     if pm is not None:
@@ -602,10 +603,11 @@ def tank_categories(tm: TankMetrics, weights: dict, you: bool = True, m: Metrics
     cats: list[Category] = []
 
     share = tm.held / tm.mobs if tm.mobs else 1.0
-    cats.append(Category("Holding mobs", ramp(share, T["hold_zero"], T["hold_full"]), weights["Holding mobs"],
+    s_hold = ramp(share, T["hold_zero"], T["hold_full"])
+    cats.append(Category("Holding mobs", s_hold, weights["Holding mobs"],
                          f"{tm.held} of {tm.mobs} mobs went for {them} first ({share:.0%})",
                          "Mobs went for other players first: pick them up faster (taunt, or tag every mob)."
-                         if share < 0.8 else None))
+                         if s_hold < 85 else None))
 
     j = tm.judged
     if j:

@@ -121,13 +121,24 @@ def dungeons(runs: list[Run], raid: bool = False) -> dict[str, list[Run]]:
     return dict(sorted(by.items(), key=lambda kv: kv[1][0].started, reverse=True))
 
 
-def load_saved(paths: Paths, saved: Path | None = None, merge: bool = True) -> tuple[Path | None, list[Run]]:
+def load_saved(paths: Paths, saved: Path | None = None, merge: bool = True,
+               char_guid: str | None = None) -> tuple[Path | None, list[Run]]:
     files = [saved] if saved else paths.saved_files()
     if not files:
         return None, []
+    chosen = files[0]
+    if char_guid and saved is None:
+        for f in files:
+            try:
+                c = load_char(f)
+            except (OSError, ValueError):
+                continue
+            if c and c.get("guid") == char_guid:
+                chosen = f
+                break
     # deleted pieces go before merging: a later piece of the same place is then a visit of its own
-    runs = [r for r in load_runs(files[0]) if r.line_count > 1 and r.id not in removed.IDS]
-    return files[0], (merge_visits(runs) if merge else runs)
+    runs = [r for r in load_runs(chosen) if r.line_count > 1 and r.id not in removed.IDS]
+    return chosen, (merge_visits(runs) if merge else runs)
 
 
 def rescore(a: Analysis):
@@ -204,7 +215,7 @@ def analyze(run: Run, paths: Paths, role: str | None = None) -> Analysis:
         a.positioning = measure_positioning(rd, base=pb)
         for fr in fights:
             fr.positioning = measure_positioning(rd, [(fr.fight.start, fr.fight.end)], pb)
-        a.pacing = measure_pacing(rd, pulls, me)
+        a.pacing = measure_pacing(rd, pulls, me, exempt_late=(role == "healer"))
     rescore(a)   # with the extras (also ranks the group)
     a.radars = radars(a)
     return a

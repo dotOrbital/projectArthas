@@ -171,6 +171,7 @@ def _awards(s: Summary) -> list[Award]:
     give("Eager Beaver", "Started the most pulls without being the tank.",
          _best(role("HEALER", "DPS"), lambda st: st.pulls_started, min_value=2),
          lambda v, st: f"{v} pulls started", good=False)
-    give("Overflowing Cup", "Most overhealing.", _best(stats, lambda st: st.overheal, min_value=1000),
+    give("Overflowing Cup", "Most overhealing.",
+         _best([st for st in stats if st.overheal_share >= 0.40], lambda st: st.overheal, min_value=1000),
          lambda v, st: f"{st.overheal_share:.0%} of their healing", good=False)
     return out

@@ -26,6 +26,8 @@ from .score import Category, Scorecard, _card, damage_category, healer_categorie
 from .tank import TankBase, measure_tank, tank_base
 
 AWARD_POINTS, AWARD_CAP = 2.0, 6.0
+SAVES_CAP = 5.0
+SAVE_COOLDOWN = 6.0   # per (caster, target) so HoT ticks don't count multiple saves on one dip
 # who can interrupt or dispel at all (a hunter can't, so Utility doesn't count for one)
 CAN_UTILITY = {"WARRIOR", "ROGUE", "MAGE", "SHAMAN", "WARLOCK", "PRIEST", "PALADIN", "DRUID"}
 TANK_WEIGHTS = {"Holding mobs": 40, "Pickups": 25, "Survival": 35}
@@ -45,6 +47,7 @@ class GroupData:
     first_hits: list[tuple[float, str]] = field(default_factory=list)   # (time, player) per enemy
     healer_bases: dict[str, HealerBase] = field(default_factory=dict)
     tank_bases: dict[str, TankBase] = field(default_factory=dict)
+    saves: dict[str, tuple[int, int]] = field(default_factory=dict)      # non-healer guid -> (crit <35%, dip <60%)
 
 
 @dataclass
@@ -56,6 +59,8 @@ class Placing:
     awards: list = field(default_factory=list)          # model.summary.Award
     strengths: list[str] = field(default_factory=list)
     weaknesses: list[str] = field(default_factory=list)
+    saves_points: float = 0.0
+    saves_detail: str = ""
 
     @property
     def mvp(self) -> bool:
@@ -68,16 +73,35 @@ def group_data(a) -> GroupData:
     owner = {pet: o for o, pets in a.pets.items() for pet in pets}
     for guid in roster:
         g.damage[guid], g.taken[guid], g.utility[guid], g.deaths[guid] = [], [], [], []
+    last_hp: dict[str, float] = {}
+    last_save: dict[tuple[str, str], float] = {}
+    saves_crit: dict[str, int] = {guid: 0 for guid in roster}
+    saves_dip: dict[str, int] = {guid: 0 for guid in roster}
     for e in rd.events:
         ev = e.event
         src = e.src if e.src in roster else owner.get(e.src)
         t = rd.rel(e.ts)
+        if e.info and e.info.guid in roster and e.info.max_hp:
+            last_hp[e.info.guid] = e.info.hp_pct
         if src and ev.endswith("_DAMAGE") and not ev.endswith("_LANDED") and is_enemy(e.dst, e.dst_flags):
             g.damage[src].append((t, e.amount))
         elif src == e.src and src and (ev.endswith("_INTERRUPT") or ev.endswith("_DISPEL")):
             g.utility[src].append(t)
+        elif (e.src in roster and e.dst in roster and e.dst != e.src
+              and (roster[e.src].role or "DPS") != "HEALER"
+              and ev.endswith("_HEAL") and (e.amount - e.overheal) > 0):
+            hp_dst = last_hp.get(e.dst)
+            if hp_dst is not None and hp_dst < 0.60 and t - last_save.get((e.src, e.dst), -1e9) >= SAVE_COOLDOWN:
+                last_save[(e.src, e.dst)] = t
+                if hp_dst < 0.35:
+                    saves_crit[e.src] += 1
+                else:
+                    saves_dip[e.src] += 1
         if e.dst in roster and ev.endswith("_DAMAGE") and not ev.endswith("_LANDED"):
             g.taken[e.dst].append((t, e.amount))
+    for guid in roster:
+        if saves_crit[guid] or saves_dip[guid]:
+            g.saves[guid] = (saves_crit[guid], saves_dip[guid])
     for d in a.deaths:
         g.deaths.setdefault(d.guid, []).append(d.t)
     for pl in a.pulls:
@@ -161,11 +185,16 @@ def player_card(a, guid: str, windows: list[Interval] | None = None) -> Scorecar
                          "Took more hits than the other damage dealers: step out of cleaves and AoE."
                          if taken_rel > 1.5 or deaths else None))
     util = _count(g.utility[guid], windows)
+    any_util = sum(_count(v, windows) for v in g.utility.values())
     per10 = util * 600 / combat
     can = p.cls in CAN_UTILITY if p.cls else True
-    cats.append(Category("Utility", ramp(per10, 0, 4), 15 if can else 0,
-                         f"{util} interrupts and dispels ({per10:.1f} per 10 min)"
-                         + ("" if can else f" - a {p.cls.title()} can't, so it doesn't count"), None))
+    if can and any_util == 0:
+        cats.append(Category("Utility", 0.0, 15, "no interrupts or dispels in this run",
+                             unavailable="no interrupts or dispels in this run"))
+    else:
+        cats.append(Category("Utility", ramp(per10, 0, 4), 15 if can else 0,
+                             f"{util} interrupts and dispels ({per10:.1f} per 10 min)"
+                             + ("" if can else f" - a {p.cls.title()} can't, so it doesn't count"), None))
     return _card(cats, "dps")
 
 
@@ -178,8 +207,16 @@ def rank_group(a) -> list[Placing]:
     for guid in a.roster:
         card = player_card(a, guid)
         perks = awards.get(guid, [])
-        pts = card.total + award_points(perks)
-        pl = Placing(guid, card, pts, awards=perks)
+        crit_s, dip_s = a.group.saves.get(guid, (0, 0)) if a.group else (0, 0)
+        raw_saves = min(SAVES_CAP, crit_s * 1.0 + dip_s * 0.5) if (a.roster[guid].role or "DPS") != "HEALER" else 0.0
+        has_patch = any(aw.title == "Patch Kit" and aw.good for aw in perks)
+        # Non-healer saves bonus takes the larger of saves and Patch Kit (+2) so they never double-count.
+        saves_added = max(0.0, raw_saves - (AWARD_POINTS if has_patch else 0.0))
+        saves_parts = ([f"{crit_s} critical"] if crit_s else []) + ([f"{dip_s} dip"] if dip_s else [])
+        pts = card.total + award_points(perks) + saves_added
+        pl = Placing(guid, card, pts, awards=perks,
+                     saves_points=raw_saves if raw_saves > 0 else 0.0,
+                     saves_detail=", ".join(saves_parts))
         counted = [c for c in card.categories if not c.info_only]
         # what mattered most: a strong score in a heavily weighted category leads
         good = sorted((c for c in counted if c.score >= 75), key=lambda c: c.score * c.weight, reverse=True)
@@ -208,6 +245,7 @@ def placing_reason(pl: Placing, a) -> str:
     p = a.roster[pl.guid]
     pts = award_points(pl.awards)
     perks = f", {pts:+g} from awards" if pl.awards else ""
+    saves = f", +{pl.saves_points:g} saves ({pl.saves_detail})" if pl.saves_points > 0 else ""
     best = pl.strengths[0].split(":")[0].lower() if pl.strengths else None
     worst = pl.weaknesses[0].split(":")[0].lower() if pl.weaknesses else None
     why = []
@@ -216,5 +254,5 @@ def placing_reason(pl: Placing, a) -> str:
     if worst:
         why.append(f"held back by {worst}")
     role = (p.role or "DPS").lower() if p.role != "DPS" else "damage dealer"
-    return (f"{ordinal(pl.rank)}: {pl.card.total:.0f} as a {role}{perks}"
+    return (f"{ordinal(pl.rank)}: {pl.card.total:.0f} as a {role}{saves}{perks}"
             + (f" - {', '.join(why)}" if why else ""))

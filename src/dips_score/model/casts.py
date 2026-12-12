@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 
-from ..sources.combatlog import is_enemy
+from ..sources.combatlog import is_enemy, is_my_pet
 from .roster import Player, clean_name
 from .run import AUTO_REPEAT, RunData
 
@@ -119,9 +119,17 @@ def spell_table(rd: RunData, guid: str, windows: list[tuple[float, float]] | Non
 
 
 def pets_of(rd: RunData, roster: dict[str, Player]) -> dict[str, set[str]]:
-    """owner GUID -> the GUIDs of pets and guardians they summoned"""
+    """owner GUID -> the GUIDs of pets and guardians they own (SPELL_SUMMON, ACL ownerGUID, and AFFILIATION_MINE)."""
     out: dict[str, set[str]] = defaultdict(set)
+    me = rd.player_guid if rd.player_guid in roster else None
     for e in rd.events:
-        if e.event == "SPELL_SUMMON" and e.src in roster:
+        if e.event == "SPELL_SUMMON" and e.src in roster and e.dst:
             out[e.src].add(e.dst)
+        if e.info and e.info.owner_guid in roster and e.info.guid and e.info.guid != e.info.owner_guid:
+            out[e.info.owner_guid].add(e.info.guid)
+        if me:
+            if is_my_pet(e.src, e.src_flags):
+                out[me].add(e.src)
+            if is_my_pet(e.dst, e.dst_flags):
+                out[me].add(e.dst)
     return dict(out)

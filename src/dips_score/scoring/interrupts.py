@@ -84,7 +84,7 @@ class InterruptBase:
     kicked: bool = False                               # you did
     debuffs: list[tuple[float, str, str, int, str]] = field(default_factory=list)   # t, player, name, aura id, aura
     cleared: dict[tuple[str, int], list[tuple[float, str]]] = field(default_factory=dict)  # (player, aura) -> (t, how)
-    cleansable: set[int] = field(default_factory=set)  # aura ids someone dispelled from a group member
+    cleansable: set[int] = field(default_factory=set)  # aura ids you dispelled from a group member (class-safe)
     dispelled: bool = False                            # you did
 
 
@@ -116,7 +116,8 @@ def interrupt_base(rd: RunData, mine: set[str]) -> InterruptBase:
             seen.add((e.dst, e.spell_id))
         elif ev == "SPELL_DISPEL" and e.dst.startswith("Player-") and _is_group(e.dst_flags):
             me = e.src in mine
-            b.cleansable.add(e.extra_spell_id)
+            if me:
+                b.cleansable.add(e.extra_spell_id)
             b.dispelled |= me
             b.cleared.setdefault((e.dst, e.extra_spell_id), []).append((t, "mine" if me else "other"))
         elif ev == "SPELL_AURA_REMOVED" and (e.dst, e.spell_id) in seen:

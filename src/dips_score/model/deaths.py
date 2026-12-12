@@ -80,6 +80,7 @@ def find_deaths(rd: RunData, roster: dict[str, Player]) -> tuple[list[Death], li
     hp: dict[str, float] = {}
     dead: set[str] = set()
     died_at: dict[str, float] = {}
+    last_seen: dict[str, float] = {}
     since_alive: list[Death] = []
     wipes: list[Wipe] = []
     feigned = feigns(rd.events, roster)
@@ -99,7 +100,10 @@ def find_deaths(rd: RunData, roster: dict[str, Player]) -> tuple[list[Death], li
             dead.discard(back)
             if not dead:
                 since_alive = []
+        if e.src in roster:
+            last_seen[e.src] = t
         if e.dst in roster:
+            last_seen[e.dst] = t
             who = clean_name(e.src_name) if e.src.startswith("Player-") else (e.src_name or "?")
             if e.event.endswith("_DAMAGE") and not e.event.endswith("_LANDED") and e.amount:
                 recent[e.dst].append((t, "hit", who, e.spell_name or "Melee", e.amount, hp.get(e.dst)))
@@ -119,7 +123,15 @@ def find_deaths(rd: RunData, roster: dict[str, Player]) -> tuple[list[Death], li
             dead.add(e.dst)
             died_at[e.dst] = t
             since_alive.append(d)
-            if dead >= set(roster):
+            # Wipe when everyone in the group is dead; if a 5-man replaced someone mid-run (len(roster) > 5),
+            # count everyone seen in the last 120 s (at least 5 players if available).
+            if len(roster) > 5:
+                active = {g for g, lt in last_seen.items() if t - lt <= 120.0}
+                if len(active) < 5:
+                    active = set(roster)
+            else:
+                active = set(roster)
+            if dead >= active:
                 wipes.append(Wipe(t, list(since_alive)))
                 since_alive = []
 

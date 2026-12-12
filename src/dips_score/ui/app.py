@@ -16,8 +16,8 @@ from pathlib import Path
 
 from PyQt6.QtCore import QFileSystemWatcher, QLockFile, QStandardPaths, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QGuiApplication, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu,
-                             QMessageBox, QProgressBar, QPushButton, QSplitter, QStackedWidget, QTabWidget,
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
+                             QMenu, QMessageBox, QProgressBar, QPushButton, QSplitter, QStackedWidget, QTabWidget,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import analysis, names, removed, store, version
@@ -29,7 +29,7 @@ from ..model.roster import Overrides
 from ..profile_view import build_profile, combat_shares, mine, run_row
 from ..scoring.classes import load_upkeep
 from ..scoring.score import load_weights
-from ..sources.savedvars import Run
+from ..sources.savedvars import Run, load_char
 from . import settings as app_settings
 from . import share, texture, theme
 from .group import GroupTab
@@ -96,6 +96,18 @@ class Window(QMainWindow):
         nav = QVBoxLayout(left)                 # the nav list runs edge to edge; the rest sits inside `ll`
         nav.setContentsMargins(0, 14, 0, 14)
         nav.setSpacing(0)
+        self.selected_saved: Path | None = None
+        self.selected_guid: str | None = None
+        self.char_picker = QComboBox()
+        self.char_picker.setObjectName("charPicker")
+        self.char_picker.setAccessibleName("Character switcher")
+        self.char_picker.setToolTip("Switch between recorded characters")
+        self.char_picker.currentIndexChanged.connect(self._pick_character)
+        self.char_picker.setVisible(False)
+        char_row = QHBoxLayout()
+        char_row.setContentsMargins(10, 0, 10, 10)
+        char_row.addWidget(self.char_picker)
+        nav.addLayout(char_row)
         self.mode_dungeons = QPushButton("Dungeons")
         self.mode_raids = QPushButton("Raids")
         self.mode_fights = QPushButton("Fights")
@@ -253,9 +265,11 @@ class Window(QMainWindow):
 
         # live: every fight summed up as it ends (overlay + the Fights page)
         self.live = live or LiveController(paths, self.settings)
+        self.profile_debounce = QTimer(singleShot=True, interval=2000)
+        self.profile_debounce.timeout.connect(lambda: self._show_profile() if self.stack.currentIndex() == 5 else None)
         self.live.fight.connect(self.fight_list.add_fight)
         self.live.fight.connect(lambda _f: self._show_habits() if self.stack.currentIndex() == 3 else None)
-        self.live.fight.connect(lambda _f: self._show_profile() if self.stack.currentIndex() == 5 else None)
+        self.live.fight.connect(lambda _f: self.profile_debounce.start() if self.stack.currentIndex() == 5 else None)
         self.live.fight.connect(lambda _f: self._status())
         self.fight_list.set_fights(self.live.history.fights)
 
@@ -289,13 +303,59 @@ class Window(QMainWindow):
             self.watcher.addPaths(dirs)
         # not the combat log: it grows all through combat, and runs only change when the game saves
 
+    def _fill_chars(self):
+        """Populate the left-rail character switcher from all SavedVariables files (hidden for single character)."""
+        files = self.paths.saved_files()
+        self.char_picker.blockSignals(True)
+        self.char_picker.clear()
+        picked = 0
+        for idx, f in enumerate(files):
+            label, guid = self.paths.character_of(f), None
+            try:
+                c = load_char(f)
+            except (OSError, ValueError):
+                c = None
+            if c:
+                guid = c.get("guid")
+                cls = (c.get("class") or "").title()
+                lvl = c.get("level")
+                meta = " ".join(x for x in (cls, str(lvl) if lvl else "") if x)
+                name = (c.get("name") or label).split("-")[0].strip()
+                label = f"{name} · {meta}" if meta else name
+            self.char_picker.addItem(label, (guid, str(f)))
+            if self.selected_saved and f == self.selected_saved:
+                picked = idx
+        self.char_picker.setVisible(len(files) > 1)
+        if files:
+            self.char_picker.setCurrentIndex(picked)
+            data = self.char_picker.itemData(picked)
+            if data and self.selected_saved is None:
+                self.selected_guid = data[0]
+        self.char_picker.blockSignals(False)
+
+    def _pick_character(self, index: int):
+        data = self.char_picker.itemData(index) if index >= 0 else None
+        if not data:
+            return
+        guid, path_s = data
+        self.selected_guid, self.selected_saved = guid, Path(path_s)
+        self.reload()
+        if self.stack.currentIndex() == 3:
+            self._show_habits()
+        elif self.stack.currentIndex() == 5:
+            self._show_profile()
+
     def reload(self):
         self.keys.clear()               # the game saved: runs and logs changed
+        if hasattr(self, "loader"):
+            self.loader.drop()
+        self._fill_chars()
         cur = self.tree.currentItem()
         keep = cur.data(0, RUN_ROLE) if cur else None
         had = set(self.by_id)
         try:
-            self.saved, self.runs = analysis.load_saved(self.paths)
+            chosen = self.selected_saved if self.selected_saved and self.selected_saved.exists() else None
+            self.saved, self.runs = analysis.load_saved(self.paths, saved=chosen, char_guid=self.selected_guid)
         except Exception as e:  # a half-written file while the game is saving: try again shortly
             self.read_ok = False
             self._status(f"Couldn't read the saved file yet ({e}); retrying.")
@@ -622,17 +682,25 @@ class Window(QMainWindow):
         self._mode("raids" if self.raid else "dungeons")     # which shows the run's tabs again
         self._after(lambda: (self.stack.setCurrentIndex(1), self.show_on_timeline(start, end)))
 
+    def _active_char(self) -> str:
+        h = self.live.history
+        if self.selected_guid and (self.selected_guid in h.chars or any(f.get("me") == self.selected_guid for f in h.fights)):
+            return self.selected_guid
+        return h.fights[-1]["me"] if h.fights else ""
+
     def _show_habits(self):
         h = self.live.history
-        me = h.fights[-1]["me"] if h.fights else ""
-        self.habits_page.show_habits(habits(h.fights, h.chars.get(me), h.book(me) if me else None, h.types))
+        me = self._active_char()
+        mine_fights = [f for f in h.fights if f.get("me") == me] if me else h.fights
+        self.habits_page.show_habits(habits(mine_fights, h.chars.get(me), h.book(me) if me else None, h.types))
         self.stack.setCurrentIndex(3)
 
     def _show_profile(self):
         h, now = self.live.history, datetime.now()
-        me = h.fights[-1]["me"] if h.fights else ""
+        me = self._active_char()
+        mine_fights = [f for f in h.fights if f.get("me") == me] if me else h.fights
         runs, saved = self._keep_profile()
-        p, char = profile(h.fights, h.chars.get(me), h.book(me) if me else None, runs, now, h.types, h.helped(me)), h.chars.get(me)
+        p, char = profile(mine_fights, h.chars.get(me), h.book(me) if me else None, runs, now, h.types, h.helped(me)), h.chars.get(me)
         if char and char.get("market"):         # what your last auction house scan has for you, by its usual prices
             p["upgrades"] = upgrades.upgrades(char, p.get("sheet"), upgrades.remember(self.paths, char["market"]), upgrades.web(self.paths))
             if p["upgrades"] and self.settings.get("web_prices"):

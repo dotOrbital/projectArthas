@@ -70,11 +70,14 @@ end
 
 local function StartRun(zone, kind, difficulty, instanceID)
     local started = time()
+    local guid = UnitGUID and ns.Readable(UnitGUID("player")) or nil
     run = {
         id = started .. "-" .. (UnitName("player") or "?"),
         char = ns.CharKey(),
+        guid = guid,
         zone = zone, kind = kind, difficulty = difficulty, instanceID = instanceID,
         started = started,
+        lastSeen = started,
         segments = {},
     }
     local log = ns.Log()
@@ -182,10 +185,11 @@ local loginDone -- the log is turned on once per load, so /combatlog off by hand
 local E = CreateFrame("Frame")
 E:RegisterEvent("PLAYER_ENTERING_WORLD")
 E:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+E:RegisterEvent("PLAYER_REGEN_ENABLED")
 E:RegisterEvent("PLAYER_LOGOUT")
 E:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_LOGOUT" then
-        -- the save happens right after this: note when we were last here, for resuming
+    if event == "PLAYER_LOGOUT" or event == "PLAYER_REGEN_ENABLED" then
+        -- Note when we were last active so crashes during long runs still resume within RESUME_WINDOW.
         if run then run.lastSeen = time() end
         return
     end

@@ -67,8 +67,8 @@ end
 ns.Field = Field
 
 -- Appends a line; returns its index (for Rewrite) or nil if not recording.
--- Up to six fields without building a table.
-function ns.Write(code, a, b, c, d, e, f)
+-- Preserves positional nil fields as empty CSV cells so later columns never shift left.
+function ns.Write(code, ...)
     if not seg then return end
     if count >= maxLines then
         if not seg.full then
@@ -77,13 +77,11 @@ function ns.Write(code, a, b, c, d, e, f)
         end
         return
     end
+    local n = select("#", ...)
     local line = floor(now() - seg.t0) .. "," .. code
-    if a ~= nil then line = line .. "," .. Field(a) end
-    if b ~= nil then line = line .. "," .. Field(b) end
-    if c ~= nil then line = line .. "," .. Field(c) end
-    if d ~= nil then line = line .. "," .. Field(d) end
-    if e ~= nil then line = line .. "," .. Field(e) end
-    if f ~= nil then line = line .. "," .. Field(f) end
+    for i = 1, n do
+        line = line .. "," .. Field(select(i, ...))
+    end
     count = count + 1
     lines[count] = line
     return count
@@ -133,7 +131,22 @@ ns.OnLoad(function()
             i = i + 1
         end
     end
-    while #runs > ns.db.maxRuns do table.remove(runs, 1) end
+    i = 1
+    while #runs > ns.db.maxRuns and i <= #runs do
+        if runs[i].id ~= log.active and not runs[i].manual then
+            table.remove(runs, i)
+        else
+            i = i + 1
+        end
+    end
+    i = 1
+    while #runs > ns.db.maxRuns and i <= #runs do
+        if runs[i].id ~= log.active then
+            table.remove(runs, i)
+        else
+            i = i + 1
+        end
+    end
 end)
 
 function ns.ClearLog()

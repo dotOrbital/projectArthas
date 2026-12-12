@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from ..model.run import RunData
 from ..sources.combatlog import is_enemy
-from .classes import UPKEEP
+from .classes import UPKEEP, UPKEEP_GROUPS
 from .metrics import Interval, clip, total, union
 
 
@@ -68,6 +68,14 @@ def upkeep_base(rd: RunData, cls: str | None) -> UpkeepBase:
                 close(key, t)
     for key in list(open_):
         close(key, rd.duration)
+    # Union mutually exclusive buff families (e.g. Paladin Seals) when 2+ were applied in the run.
+    for group_name, members in UPKEEP_GROUPS.get(cls or "", {}).items():
+        present = [(m, "self") for m in members if (m, "self") in out]
+        if len(present) >= 2:
+            merged: list[Interval] = []
+            for k in present:
+                merged.extend(out.pop(k))
+            out[(group_name, "self")] = union(merged)
     return out
 
 

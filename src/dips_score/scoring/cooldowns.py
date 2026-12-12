@@ -73,8 +73,18 @@ def measure_cooldowns(rd: RunData, book: dict[str, dict],
     per: list[list[dict]] = [[] for _ in rd.fights]
     for f in found:
         s = summarize(f, me, "", cds, [], types)
-        t = rd.rel(f.start)
-        i = next((i for i, w in enumerate(rd.fights) if w.start <= t <= w.end), None)
-        if s and i is not None:
-            per[i].append(s)
+        if not s or not rd.fights:
+            continue
+        f_start = rd.rel(f.start)
+        f_end = rd.rel(f.end or f.start)
+        # Match by maximum interval overlap: party-pulled fights open in Tracker before your own R,1 combat line.
+        best_i, best_ov = None, 0.0
+        for idx, w in enumerate(rd.fights):
+            ov = min(f_end, w.end) - max(f_start, w.start)
+            if ov > best_ov:
+                best_i, best_ov = idx, ov
+        if best_i is None:
+            best_i = next((idx for idx, w in enumerate(rd.fights) if w.start <= f_start <= w.end), None)
+        if best_i is not None:
+            per[best_i].append(s)
     return _sum([s for p in per for s in p]), [_sum(p) for p in per]

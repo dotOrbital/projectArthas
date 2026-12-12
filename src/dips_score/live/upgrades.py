@@ -101,11 +101,14 @@ def _against(char: dict, kind: int, role: str, s: dict, cls) -> tuple[dict | Non
     slots = KIND[kind][0]
     if kind in (13, 22) and _two_hander(char):
         return None, "you wear a two-hander"
+    # Dual-wielding: compare a one-hand weapon against the weaker of main hand (16) and off-hand weapon (17).
+    if kind == 13 and gearworth.DPS in (given.get(17) or {}):
+        slots = (16, 17)
     if any(x in items and x not in given for x in slots):
         return None, "the stats of what you wear there were not read"
     worn = [gearworth.score(given.get(x) or {}, role, s.get("measured"), x, cls) for x in slots]
-    if kind in (11, 12):
-        return min(worn, key=lambda w: w["rank"]), ""       # the weaker ring or trinket
+    if kind in (11, 12) or (kind == 13 and len(slots) == 2):
+        return min(worn, key=lambda w: w["rank"]), ""       # the weaker ring, trinket, or dual-wield weapon
     dps = [x["dps"] for x in worn if x["dps"] is not None]
     return {"dps": sum(dps) if dps else None, "points": sum(x["points"] for x in worn), "rank": sum(x["rank"] for x in worn)}, ""
 

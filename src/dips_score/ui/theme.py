@@ -176,6 +176,9 @@ QLabel#title {{ font-size: 15pt; font-weight: 600; color: {tx}; }}
 #rail QPushButton#link {{ background: transparent; border: 0; padding: 0; color: {T["rail-mu"].name()};
     font-size: 13px; font-weight: 400; }}
 #rail QPushButton#link:hover, #rail QPushButton#link:focus {{ text-decoration: underline; }}
+#rail QComboBox#charPicker {{ background: {T["rail-on"].name()}; color: {T["rail-tx"].name()};
+    border: 1px solid {T["rail-mu"].name()}; padding: 6px 10px; font-size: 13px; font-weight: 600; }}
+#rail QComboBox#charPicker:focus {{ border: 2px solid {T["rail-ac"].name()}; padding: 5px 9px; }}
 #rail QTreeWidget, #rail QListWidget {{ background: {T["rail"].name()}; color: {T["rail-tx"].name()}; border: 0; }}
 #rail QTreeWidget::item:selected, #rail QListWidget::item:selected {{ background: {T["rail-on"].name()};
     color: {T["rail-tx"].name()}; }}

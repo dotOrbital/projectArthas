@@ -54,8 +54,6 @@ def _refresh(paths: Paths, settings: dict, item_ids, now: float) -> str:
     wanted = sorted({int(i) for i in item_ids})
     if not wanted:
         return "No items to price"
-    data["stamp"] = now        # stamped before fetching: a failed run still waits its hour
-    store.write_file(paths.data_dir / FILE, json.dumps(data))
     server = settings.get("web_server") or "forever-us"
     got, notes = {}, []
     key = (settings.get("undermine_key") or "").strip()
@@ -75,6 +73,8 @@ def _refresh(paths: Paths, settings: dict, item_ids, now: float) -> str:
     if rest:
         got.update(wowauctions.fetch(rest, server, f"{settings.get('web_realm') or 'pvp'}-{server}",
                                      settings.get("web_faction") or "alliance"))
-    data["items"].update({str(k): {f: v.get(f) for f in ("min", "median", "seen", "source")} for k, v in got.items()})
+    if got:
+        data["stamp"] = now
+        data["items"].update({str(k): {f: v.get(f) for f in ("min", "median", "seen", "source")} for k, v in got.items()})
     store.write_file(paths.data_dir / FILE, json.dumps(data))
     return "; ".join(notes + [f"{len(got)} of {len(wanted)} prices from the web"])

@@ -103,8 +103,17 @@ class RunData:
         return self._tcache
 
 
-def _find_player(events: list[Event], name: str) -> str | None:
-    """The player's GUID: the Player- GUID casting most under the character's name."""
+def _find_player(events: list[Event], name: str, run: Run | None = None) -> str | None:
+    """The player's GUID: exact run.guid or addon P line first, else the Player- GUID casting most under name."""
+    if run and run.guid and run.guid.startswith("Player-"):
+        return run.guid
+    if run:
+        for s in run.segments:
+            for ln in s.lines:
+                if ln.code == "P":
+                    g, n = ln.f(0), ln.f(1)
+                    if g.startswith("Player-") and (n == name or n.startswith(name + " ") or n.startswith(name + "-")):
+                        return g
     counts = Counter(e.src for e in events
                      if e.src.startswith("Player-") and (e.src_name == name or e.src_name.startswith(name + "-")))
     return counts.most_common(1)[0][0] if counts else None
@@ -148,13 +157,19 @@ def _fights(lines: list[TLine], spans: list[tuple[float, float]], events: list[E
 
 
 def build(run: Run, log_files: list[Path]) -> RunData:
-    clocks = [SegmentClock(s, datetime.fromtimestamp(run.started)) for s in run.segments]
+    clocks: list[SegmentClock] = []
+    prev_end = datetime.fromtimestamp(run.started)
+    for s in run.segments:
+        c = SegmentClock(s, prev_end)
+        clocks.append(c)
+        if s.lines:
+            prev_end = max(prev_end, c.wall(s.lines[-1].t))
     # rough window first (before the cast-matching correction) to know what to read from the log
     walls = [(c.wall(s.lines[0].t), c.wall(s.lines[-1].t)) for c, s in zip(clocks, run.segments) if s.lines]
     if not walls:
         start = end = datetime.fromtimestamp(run.started)
     else:
-        start, end = walls[0][0], walls[-1][1]
+        start, end = min(w[0] for w in walls), max(w[1] for w in walls)
 
     events: list[Event] = []
     used: list[Path] = []
@@ -166,7 +181,7 @@ def build(run: Run, log_files: list[Path]) -> RunData:
         events.extend(combatlog.read_events(p, start, end, margin=10))
     events.sort(key=lambda e: e.ts)
 
-    guid = _find_player(events, run.player_name)
+    guid = _find_player(events, run.player_name, run)
     casts: dict[int, list[datetime]] = {}
     for e in events:
         if e.event == "SPELL_CAST_SUCCESS" and e.src == guid and e.spell_id:
@@ -175,7 +190,7 @@ def build(run: Run, log_files: list[Path]) -> RunData:
 
     walls = [(c.wall(s.lines[0].t), c.wall(s.lines[-1].t)) for c, s in zip(clocks, run.segments) if s.lines]
     if walls:
-        start, end = walls[0][0], walls[-1][1]
+        start, end = min(w[0] for w in walls), max(w[1] for w in walls)
     rd = RunData(run, start, end, [], [], guid, sync, log_files=used)
     lines: list[TLine] = []
     spans: list[tuple[float, float]] = []

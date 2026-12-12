@@ -31,16 +31,21 @@ local MAX_ERR = 25      -- ms; a tick caught across a longer frame (a load scree
 local watcher = CreateFrame("Frame")
 watcher:Hide()
 
-local lastSec, lastMs, best, ticksLeft, triesLeft, target
+local lastSec, lastMs, best, ticksLeft, triesLeft, target, anchorSlot
+
+local function StoreBest()
+    if best and target and ns.Segment() == target then
+        local anchors = target.anchors
+        if not anchorSlot then anchorSlot = #anchors + 1 end
+        anchors[anchorSlot] = format("%d,%s,%.1f,%.1f", best.epoch, date("%Y-%m-%d %H:%M:%S", best.epoch),
+            best.ms - target.t0, best.err)
+    end
+end
 
 local function Finish()
     watcher:Hide()
-    if best and target and ns.Segment() == target then
-        local anchors = target.anchors
-        anchors[#anchors + 1] = format("%d,%s,%.1f,%.1f", best.epoch, date("%Y-%m-%d %H:%M:%S", best.epoch),
-            best.ms - target.t0, best.err)
-    end
-    best, target = nil, nil
+    StoreBest()
+    best, target, anchorSlot = nil, nil, nil
 end
 
 watcher:SetScript("OnUpdate", function()
@@ -52,6 +57,7 @@ watcher:SetScript("OnUpdate", function()
                 if not best or err < best.err then
                     best = best or {}
                     best.epoch, best.ms, best.err = sec, lastMs + err, err
+                    StoreBest()
                 end
                 ticksLeft = ticksLeft - 1
             end
@@ -71,7 +77,7 @@ function ns.TakeAnchor()
     local seg = ns.Segment()
     if not seg then return end
     if watcher:IsShown() and target == seg then return end
-    target, best, ticksLeft, triesLeft = seg, nil, TICKS, MAX_TRIES
+    target, best, anchorSlot, ticksLeft, triesLeft = seg, nil, nil, TICKS, MAX_TRIES
     lastSec, lastMs = nil, nil
     watcher:Show()
 end

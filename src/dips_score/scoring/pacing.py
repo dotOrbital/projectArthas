@@ -46,7 +46,7 @@ def resource_at(events, guid, t) -> tuple[float | None, float | None]:
     return hp, mana
 
 
-def measure_pacing(rd, pulls, me) -> PacingMetrics:
+def measure_pacing(rd, pulls, me, exempt_late: bool = False) -> PacingMetrics:
     from .score import TUNING as T   # here, not at the top: score.py imports this module
     mine = [e for e in rd.events if e.info and e.info.guid == me]     # one pass, not one per pull
     pc = PacingMetrics(pulls=len(pulls))
@@ -59,8 +59,8 @@ def measure_pacing(rd, pulls, me) -> PacingMetrics:
             pc.unsafe.append((p.start, "health"))
         elif mana is not None and mana < T["pace_mana"]:
             pc.unsafe.append((p.start, "mana"))
-        if p.packs and p.packs[0].puller == me:
-            continue    # you started it: on time
+        if exempt_late or (p.packs and p.packs[0].puller == me):
+            continue    # healers aren't judged late on quiet pulls; your own pull is always on time
         first = next((ln.t for ln in rd.lines if ln.code in ("A", "CS") and p.start <= ln.t <= p.fight.end), None)
         # from your own combat, not the group's first touch: mobs pulled from range take seconds to reach you
         begun = max(p.start, p.fight.start)

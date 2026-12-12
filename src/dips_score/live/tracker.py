@@ -88,6 +88,7 @@ class FightData:
     forbearance: datetime | None = None        # since when Forbearance was on you, when it was
     reopened: int = 0                          # times it was opened again (a carried-on combat)
     closed_by_wall: bool = False
+    party_pets: dict[str, str] = field(default_factory=dict)  # pet guid -> owner player guid seen earlier
 
 
 def _all_dead(f: FightData) -> bool:
@@ -116,6 +117,7 @@ class Tracker:
         self._wall_hostile = 0.0
         self._watch = Watch()
         self.acts: list[dict] = []         # what you did for others (helping.py), until take_acts()
+        self.party_pets: dict[str, str] = {}   # pet guid -> owner player guid across fights
 
     # ------------------------------------------------------------------ feeding
     def feed_lines(self, lines: list[str]) -> list[FightData]:
@@ -132,7 +134,11 @@ class Tracker:
         """takes one event; returns a fight if this event shows it's over"""
         finished = None
         self.log_now = e.ts
-        if self.fight and self._over(e.ts):        # the log's own clock says it's over
+        if e.raw is None and e.src.startswith("Player-") and affiliation(e.src_flags) == 0x1 and self.me and e.src != self.me:
+            if self.fight:
+                finished = self._close()
+            self._switch_character(e.src, e.src_name)
+        elif self.fight and self._over(e.ts):        # the log's own clock says it's over
             finished = self._close()
         self._context(e)
         if act := self._watch.feed(e, self.me):
@@ -223,11 +229,27 @@ class Tracker:
         self.fight, self.closed, self.after = last, None, []
         return True
 
+    def _switch_character(self, guid: str, name: str):
+        self.me, self.me_name = guid, name
+        self.closed, self.after = None, []
+        self.buffs.clear()
+        self._resting.clear()
+        self._rest = 0.0
+        self.hp = self.power = None
+        self.allies.clear()
+        self.last_cast.clear()
+        self.party_pets.clear()
+        self.encounter = None
+
     def _context(self, e: Event):
         if e.raw is None:
             for g, fl in ((e.src, e.src_flags), (e.dst, e.dst_flags)):
                 if g.startswith("Player-") and is_group(g, fl):
                     self.allies.add(g)
+            if e.event == "SPELL_SUMMON" and e.src in self.allies and e.dst:
+                self.party_pets[e.dst] = e.src
+            if e.info and e.info.owner_guid in self.allies and e.info.guid and e.info.guid != e.info.owner_guid:
+                self.party_pets[e.info.guid] = e.info.owner_guid
         if e.raw is not None:
             if e.event == "ZONE_CHANGE" and len(e.raw) >= 3:
                 self.zone = e.raw[1]
@@ -274,7 +296,8 @@ class Tracker:
             own_buffs_at_pull=sorted(n for n, (who, _) in self.buffs.items() if who == self.me),
             since_last=(ts - self.last_end).total_seconds() if self.last_end else None,
             forbearance=self.buffs.get("Forbearance", (None, None))[1],
-            start_hp=self.hp, start_power=self.power, cast_before=dict(self.last_cast), boss=self.encounter)
+            start_hp=self.hp, start_power=self.power, cast_before=dict(self.last_cast), boss=self.encounter,
+            party_pets=dict(self.party_pets))
 
     def _close(self) -> FightData:
         f = self.fight

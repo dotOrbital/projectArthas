@@ -8,3 +8,4 @@ assets/*
 !assets/README.txt
 .shots/
 .superpowers/
+graphify-out/

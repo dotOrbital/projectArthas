@@ -76,4 +76,10 @@ def build_card(d: dict) -> CardView:
     hp = (d.get("resource") or {}).get("start_hp")
     if hp is not None and round(hp * 100) < 100:      # entering at full is every fight: only a lower one says something
         v.chips.append(f"Entered at {hp:.0%} hp")
+    if d.get("healing_role"):
+        h = d.get("healer") or {}
+        if not v.kind:
+            v.kind = "Healer"
+        if h.get("quiet", 0) >= 2.5:
+            v.chips.append(f"Quiet {h['quiet']:.0f} s (unjudged)")
     return v
