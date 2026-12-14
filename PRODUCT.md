@@ -10,7 +10,7 @@ web
 
 ## Stack
 
-Undecided. Mock-ups are static HTML/CSS/JS. After the mock-ups are agreed, choose between keeping PyQt6 widgets (redrawing the look with QPainter/QSS) and embedding a web front end (React + Magic UI) in the desktop app.
+Native Windows Edge WebView2 (`pywebview`) + React 19 / Vite / TypeScript / Tailwind CSS v4 (`bklit-ui`, `Kokonut UI`, `Magic UI`, `Anime.js`) talking to an in-process local Python JSON/WebSocket bridge (`aiohttp`) over the existing Qt-free scoring engine and 14 view-models. Legacy PyQt6 stays available under `--legacy-qt` until Phase 4 parity.
 
 ## Users
 
