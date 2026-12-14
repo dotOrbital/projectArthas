@@ -59,6 +59,9 @@ class Run:
     segments: list[Segment] = field(default_factory=list)
     parts: list[str] = field(default_factory=list)   # ids of the saved runs merged into this one
     guid: str | None = None                          # recording player's exact GUID (Runs.lua)
+    log_path: Path | None = None                     # direct WoWCombatLog.txt when discovered without addon data
+    line_start: int | None = None
+    line_end: int | None = None
 
     @property
     def end_estimate(self) -> int:

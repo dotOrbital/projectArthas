@@ -62,8 +62,20 @@ begin
     Result := 'C:\Program Files (x86)\World of Warcraft\_forever_';
 end;
 
+function HasWebView2: Boolean;
+var
+  Ver: String;
+begin
+  Result :=
+    RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Ver) or
+    RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Ver) or
+    RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Ver);
+end;
+
 procedure InitializeWizard;
 begin
+  if not HasWebView2 then
+    MsgBox('Microsoft Edge WebView2 Runtime was not detected. The app will fall back to legacy mode until WebView2 is installed.', mbInformation, MB_OK);
   WowPage := CreateInputDirPage(wpSelectDir, 'World of Warcraft folder',
     'Where is the game installed?',
     'Pick the _forever_ folder (the one with Logs, WTF and Interface in it).', False, '');

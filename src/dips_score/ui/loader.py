@@ -33,10 +33,11 @@ class Loader(QObject):
             a = store.load(self.paths.analysis_dir, run.id, key)
             if a is None:
                 a = analysis.analyze(run, self.paths)
-                try:
-                    store.save(self.paths.analysis_dir, run.id, key, a)
-                except Exception:       # not saved: it's analysed again next time, that's all
-                    traceback.print_exc()
+                if not getattr(a, "grader_error", None):
+                    try:
+                        store.save(self.paths.analysis_dir, run.id, key, a)
+                    except Exception:       # not saved: it's analysed again next time, that's all
+                        traceback.print_exc()
             return run.id, key, a, ""
         except Exception:
             return run.id, key, None, traceback.format_exc()

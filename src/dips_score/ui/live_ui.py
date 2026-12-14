@@ -102,8 +102,6 @@ class LiveController(QObject):
 def run_tray(paths: Paths) -> int:
     """the overlay alone, from the system tray"""
     from .app import Window, apply_look, log_errors, one_copy
-    from ..scoring.classes import load_upkeep
-    from ..scoring.score import load_weights
     app = QApplication.instance() or QApplication(sys.argv)
     log_errors(paths)
     lock = one_copy(paths)     # noqa: F841 (held while the app runs)
@@ -113,8 +111,6 @@ def run_tray(paths: Paths) -> int:
     app.setQuitOnLastWindowClosed(False)
     settings = app_settings.load(paths)
     apply_look(paths, settings)
-    load_weights(paths.weights_file)
-    load_upkeep(paths.classes_file)
     ctl = LiveController(paths, settings)
     # follow Windows' light/dark switch while no window is open to do it (the window does it when open)
     QGuiApplication.styleHints().colorSchemeChanged.connect(

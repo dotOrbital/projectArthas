@@ -18,7 +18,7 @@ class Names(unittest.TestCase):
             names.rename(path, "1763-Nikana", "  guild run with Anna ")
             names.rename(path, "20261118233849824000", "the oracle")
             self.assertEqual(names.titled("1763-Nikana", "Scarlet Monastery"),
-                             "Scarlet Monastery — guild run with Anna")
+                             "Scarlet Monastery: guild run with Anna")
             names.load(path)                                    # from disk, as at the next start
             self.assertEqual((names.get("1763-Nikana"), names.get("20261118233849824000")),
                              ("guild run with Anna", "the oracle"))

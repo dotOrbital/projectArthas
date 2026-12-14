@@ -281,7 +281,7 @@ class FightPageTests(unittest.TestCase):
                          ("Shots clipped by casts", "–", "×3"))
         self.assertFalse(page.grab().isNull())
         page.show_fight(ORACLE, (106.8, 225.3))
-        self.assertEqual(page.where.total, ("Left on the table · estimate — only time you were free to act",
+        self.assertEqual(page.where.total, ("Left on the table · estimate (only time you were free to act)",
                                             "≈2,705"))
         self.assertFalse(page.grab().isNull())
         page.drawer.flip()

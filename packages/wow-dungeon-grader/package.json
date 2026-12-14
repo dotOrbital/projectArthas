@@ -1,0 +1,36 @@
+{
+  "name": "@arthas/wow-dungeon-grader",
+  "version": "1.3.0",
+  "description": "Zero-leak multi-role World of Warcraft (Forever 1.60.1 & Midnight) combat-log analyzer, v1.3.0 Tank/Healer/DPS grader, HOW Coaching Engine, and Archival Combat Ledger report/deck generator.",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./orchestrator": "./src/orchestrator.mjs",
+    "./parser": "./src/parser/combatLogParser.mjs",
+    "./coaching": "./src/scoring/coachingEngine.mjs",
+    "./sanity": "./src/scoring/sanityGate.mjs",
+    "./healer": "./src/scoring/healerGrader.mjs",
+    "./dps": "./src/scoring/dpsGrader.mjs",
+    "./tank": "./src/scoring/tankGrader.mjs"
+  },
+  "bin": {
+    "wow-grade": "./bin/wow-grade.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "grade": "node ./bin/wow-grade.mjs"
+  },
+  "keywords": [
+    "wow",
+    "world-of-warcraft",
+    "combat-log",
+    "healer",
+    "tank",
+    "dps",
+    "coaching",
+    "arthas"
+  ]
+}

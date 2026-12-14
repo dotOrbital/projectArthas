@@ -11,8 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from dips_score.fight_view import build_fight  # noqa: E402
 from dips_score.live import readiness  # noqa: E402
 from dips_score.live.summary import learn_cooldowns, summarize  # noqa: E402
-from dips_score.scoring import usable  # noqa: E402
-from dips_score.scoring.cooldowns import _sum  # noqa: E402
+from dips_score.model import usable  # noqa: E402
 from dips_score.spells_view import spells_view  # noqa: E402
 from test_fight_view import ORACLE  # noqa: E402
 from test_live import ME, MOB, bites, cast, dmg, entry, line, one_fight  # noqa: E402
@@ -151,12 +150,6 @@ class InTheFight(unittest.TestCase):
         s, _ = self.fight("Overpower", dodge, stance(15, "Battle Stance", False), stance(15, "Berserker Stance"),
                           line(20, f"SWING_MISSED,{ME},{MOB},DODGE,nil"))
         self.assertEqual(s["chances"]["Overpower"], 1)
-
-    def test_run_rows_sum_chances(self):
-        rows = lambda n: {"damage": 10, "cooldowns": [{"name": "Overpower", "free": 4, "cd": 5, "lost": 9,  # noqa: E731
-                                                       **({"chances": n} if n is not None else {})}]}
-        self.assertEqual(_sum([rows(2), rows(3), rows(None)]).rows[0].chances, 5)
-        self.assertIsNone(_sum([rows(None)]).rows[0].chances)
 
 
 class Wording(unittest.TestCase):

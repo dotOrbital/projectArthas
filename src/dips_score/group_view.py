@@ -1,173 +1,195 @@
-"""What the Group page shows, as plain data (no Qt): where you placed and how far off the next place, what would
-move you up, the podium, everyone's card (placing, strengths and weaknesses, awards, map) and the awards list."""
-import re
+"""Group view model backed by @arthas/wow-dungeon-grader v1.3.0 PartyReport (no Qt)."""
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 
-from .scoring.group import ordinal, placing_reason
-from .scoring.radar import average
+from .model.combat import ordinal
 
-ROLE_WORD = {"TANK": "Tank", "HEALER": "Healer"}
+ROLE_WORD = {"tank": "Tank", "healer": "Healer", "dps": "DPS", "TANK": "Tank", "HEALER": "Healer", "DPS": "DPS"}
 MINUS = "−"
-KIND = {True: "Award, +2", False: f"Roast, {MINUS}2"}       # a chip's tooltip starts with it
-
-
-def _times(n: int) -> str:
-    return "once" if n == 1 else f"{n} times"
-
-
-# your first weakness in plain words: its line (as scoring/group.py and score.py write it), and the plate's sentence
-PHRASES = [
-    (r"Survival: (\d+) deaths?; took ([\d,]+) damage \(([\d.]+)x the damage dealers' middle\)",
-     lambda deaths, taken, x: f"You took {taken} damage — {float(x):g}× the other damage dealers." if float(x) > 1
-     else f"You died {_times(int(deaths))}."),
-    (r"Damage: ([\d,]+) damage \((\d+%) of an even share",
-     lambda dmg, share: f"You did {dmg} damage — {share} of an even share."),
-    (r"Utility: 0 interrupts and dispels", lambda: "You never interrupted or dispelled."),
-    (r"Utility: (\d+) interrupts and dispels \(([\d.]+) per 10 min\)",
-     lambda n, per10: f"You interrupted or dispelled {_times(int(n))} — {per10} per 10 min."),
-]
 
 
 @dataclass
 class PlayerCard:
     rank: int
     name: str
-    role: str                       # "Tank", "Healer", "DPS"
+    role: str
     you: bool
     mvp: bool
-    reason: str                     # the placing reason, without its "3rd: "
-    plus: list[tuple[str, str]]     # (category, evidence)
+    reason: str
+    plus: list[tuple[str, str]]
     minus: list[tuple[str, str]]
-    awards: list[tuple[str, bool, str]]     # (title, good, tooltip)
-    radar: list[float] | None       # the map's six values (scoring.radar.AXES); None: no map
-    details: list[str] | None       # what's behind each value
-    points: float
     score: float
     grade: str
-    breakdown: str = ""             # the score's hover help: each category, the bonus, the awards
-    cls: str | None = None          # the game's class token ("PALADIN"); None: not known
-    who: str = ""                   # "Paladin 39", "Warrior" (level not recorded), "" (class not known)
-    who_tip: str = ""               # where that comes from, when it's less than certain
-    saves_badge: str = ""           # "+2.5 SAVES" for non-healers who saved low teammates
-    saves_tip: str = ""
+    intermediate_grade: str = "-"
+    intermediate_score: float = 0.0
+    penalty_steps: int = 0
+    breakdown: str = ""
+    cls: str | None = None
+    who: str = ""
+    guid: str = ""
+    points: float = 0.0
+    pillars: list[tuple[str, float | None, float]] = field(default_factory=list)
+    dps: float = 0.0
+    hps: float = 0.0
+    total_damage: int = 0
+    total_healing: int = 0
+    deaths: int = 0
+    interrupts: int = 0
+    dispels: int = 0
 
 
 @dataclass
 class GroupView:
-    place: int | None = None        # your rank; None: you aren't in the standings
+    place: int | None = None
     of: int = 0
-    behind_next: float | None = None    # points to the place above yours; None: you're 1st (or not placed)
+    behind_next: float | None = None
     behind_mvp: float | None = None
     reason: str = ""
-    move_up: tuple[str, str] | None = None      # the plate: (title, caption); None: you're 1st (or not placed)
-    death_at: float | None = None   # your first death
-    podium: list[PlayerCard] = field(default_factory=list)      # the top three, 1st first
-    cards: list[PlayerCard] = field(default_factory=list)       # everyone, 1st first
-    average: list[float] | None = None
-    awards: list[tuple[str, str, str, str, bool]] = field(default_factory=list)   # (title, blurb, holder, stat, good)
+    move_up: tuple[str, str] | None = None
+    death_at: float | None = None
+    podium: list[PlayerCard] = field(default_factory=list)
+    cards: list[PlayerCard] = field(default_factory=list)
+    meter_parity_pct: float = 0.0
+    awards: list = field(default_factory=list)
 
 
-def _typeset(s: str) -> str:
-    """placing_reason's hyphens as the page sets them: a dash between clauses, a minus before a number"""
-    return s.replace(" - ", " — ").replace(", -", f", {MINUS}")
-
-
-def _split(lines: list[str]) -> list[tuple[str, str]]:
-    return [tuple(s.split(": ", 1)) if ": " in s else (s, "") for s in lines]
-
-
-def move_up_title(weakness: str | None) -> str:
-    """your first weakness as the plate's sentence: a known line in plain words (with its multiplier), any other as it
-    is"""
-    if weakness is None:
-        return "No one category held you back."
-    for pattern, phrase in PHRASES:
-        if m := re.match(pattern, weakness):
-            return phrase(*m.groups())
-    evidence = weakness.split(": ", 1)[-1]
-    return evidence[:1].upper() + evidence[1:] + ("" if evidence.endswith(".") else ".")
-
-
-def _caption(roasts: list[str], behind_next: float | None) -> str:
-    """what the data says, no more (ruling R6): the roasts' cost, then the gap to the place above"""
-    out = []
-    if roasts:
-        n = 2 * len(roasts)
-        out.append(f"{'Roasts' if len(roasts) > 1 else 'A roast'} cost you {n} points ({', '.join(roasts)})")
-    if behind_next is not None:
-        out.append(f"one place is {behind_next:.1f} points away")
-    s = "; ".join(out)
-    return s[:1].upper() + s[1:] + "." if s else ""
-
-
-def breakdown(pl, a) -> str:
-    """a player's placing taken apart, as plain text: each category's score, weight and numbers, then the hybrid
-    bonus and the awards (the old Summary tab's card tooltip)"""
-    card = pl.card
-    out = [f"{a.roster[pl.guid].name} — {ordinal(pl.rank)}, {pl.points:.0f} points",
-           _typeset(placing_reason(pl, a).split(": ", 1)[1]).split(" — ")[0]]       # "67 as a …, −2 from awards"
-    out += [f"{c.name} {'–' if c.unavailable else f'{c.score:.0f}'} · "
-            f"{'info only' if c.info_only else f'weight {c.weight:g}'} · {c.summary}" for c in card.categories]
-    if card.bonus:
-        out.append(f"Hybrid bonus +{card.bonus:.1f} · {card.bonus_note}")
-    if pl.saves_points > 0:
-        out.append(f"Saves bonus +{pl.saves_points:g} · {pl.saves_detail} (larger of saves and Patch Kit)")
-    out += [f"{aw.title} {KIND[aw.good][-2:]} · {aw.stat}" for aw in pl.awards]
-    return "\n".join(out)
+def _split_strength(line_str: str) -> tuple[str, str]:
+    if ": " in line_str:
+        head, tail = line_str.split(": ", 1)
+        return head.strip(), tail.strip()
+    return line_str.strip(), ""
 
 
 def of_line(v: GroupView) -> str:
-    """the line beside the placing: "of 5 · 0.4 points behind 2nd · 35 behind the MVP" """
     if not v.of:
         return ""
     if v.place is None:
-        return f"{v.of} in the group"
+        return f"{v.of} in the party"
     if v.behind_next is None:
-        return f"of {v.of} · MVP"
-    above = "the MVP" if v.place == 2 else ordinal(v.place - 1)
-    out = f"of {v.of} · {v.behind_next:.1f} points behind {above}"
-    return out + (f" · {v.behind_mvp:.0f} behind the MVP" if v.place > 2 else "")
-
-
-def _who(p) -> dict:
-    """the class and level beside a name, and its hover help"""
-    if not p.cls:
-        return {}
-    tips = (["Class guessed from the spells they cast"] if p.cls_from == "spells" else []) + \
-        (["Level not recorded"] if p.level is None else [])
-    return {"who": " ".join(filter(None, (p.cls.title(), p.level and str(p.level)))), "who_tip": ". ".join(tips)}
+        return f"of {v.of} · Top performer"
+    above = "1st" if v.place == 2 else ordinal(v.place - 1)
+    out = f"of {v.of} · {v.behind_next:.1f} raw pts behind {above}"
+    return out + (f" · {v.behind_mvp:.0f} behind 1st" if v.place > 2 else "")
 
 
 def build_group(a) -> GroupView:
-    """the Group page for the analysis a"""
-    v = GroupView(of=len(a.ranking))
-    for pl in a.ranking:
-        p, r = a.roster[pl.guid], a.radars.get(pl.guid)
-        v.cards.append(PlayerCard(
-            rank=pl.rank, name=p.name, role=ROLE_WORD.get(p.role, "DPS"), you=p.is_me, mvp=pl.mvp,
-            reason=_typeset(placing_reason(pl, a).split(": ", 1)[1]), plus=_split(pl.strengths),
-            minus=_split(pl.weaknesses), awards=[(aw.title, aw.good, f"{KIND[aw.good]}: {aw.blurb} {aw.stat}")
-                                                 for aw in pl.awards],
-            radar=list(r.values) if r else None, details=list(r.details) if r else None, points=pl.points,
-            score=pl.card.total, grade=pl.card.grade, breakdown=breakdown(pl, a), cls=p.cls,
-            saves_badge=f"+{pl.saves_points:g} SAVES" if pl.saves_points > 0 else "",
-            saves_tip=f"Non-healer saves: {pl.saves_detail} (+1 under 35%, +0.5 under 60%, max +5)" if pl.saves_points > 0 else "",
-            **_who(p)))
+    """Build GroupView from Analysis.party (v1.3.0 PartyReport)."""
+    party = getattr(a, "party", None)
+    if party is None or not party.reports:
+        return GroupView()
+
+    ranked = sorted(party.reports, key=lambda r: (-r.beginner.raw_score, r.beginner.penalty_steps, r.player.short_name))
+    me_guid = a.data.player_guid if getattr(a, "data", None) else None
+    my_deaths = [d.t for d in getattr(a, "deaths", []) if me_guid and d.guid == me_guid]
+    v = GroupView(
+        of=len(ranked),
+        meter_parity_pct=party.meter_parity_pct,
+        death_at=round(my_deaths[0], 2) if my_deaths else None,
+    )
+
+    summary_by_guid = {str(row.get("guid") or ""): row for row in (party.party_summary or [])}
+    summary_by_name = {str(row.get("player") or "").lower(): row for row in (party.party_summary or [])}
+
+    for rank, bundle in enumerate(ranked, 1):
+        beg = bundle.beginner
+        inter = bundle.intermediate
+        is_me = bool(me_guid and bundle.player.guid == me_guid)
+        plus = [_split_strength(s) for s in bundle.strengths[:3]]
+        minus = [(h.title, h.how) for h in bundle.habits[:3]]
+        pillar_lines = []
+        pillar_rows: list[tuple[str, float | None, float]] = []
+        for p in bundle.pillars:
+            p_name = str(p.get("name", ""))
+            p_wt = float(p.get("weight", 0.0))
+            p_sc = None if p.get("score") is None else round(float(p["score"]), 1)
+            pillar_rows.append((p_name, p_sc, p_wt))
+            sc_txt = "n/a" if p_sc is None else f"{p_sc:.1f}/100"
+            pillar_lines.append(f"{p_name}: {sc_txt} ({p_wt:.0f}%)")
+
+        ev = bundle.evaluation or {}
+        s_row = summary_by_guid.get(bundle.player.guid) or summary_by_name.get(bundle.player.short_name.lower()) or {}
+        combat_s = max(1.0, float(ev.get("totalCombatSec") or 1.0))
+        if bundle.role == "healer":
+            hf = ev.get("healer") or {}
+            tot_heal = int(round(float(hf.get("effHeal") or 0) + float(hf.get("absorbGiven") or 0)))
+            hps_val = tot_heal / combat_s if tot_heal > 0 else float(s_row.get("hps") or 0.0)
+            tot_dmg = int(round(float(hf.get("dmgDone") or 0)))
+            dps_val = float(hf.get("dps") or 0.0)
+            deaths_cnt = int(hf.get("deaths") or 0)
+            ints_cnt = int(hf.get("stopsTotal") if hf.get("stopsTotal") is not None else (hf.get("interrupts") or 0))
+            disp_cnt = int(max(int(hf.get("dispels") or 0), int(hf.get("purifyCasts") or 0)))
+        elif bundle.role == "tank":
+            tf = ev.get("tankForensics") or ev.get("targetPlayer") or ev.get("tank") or {}
+            tot_dmg = int(round(float(tf.get("dmgDone") or 0)))
+            dps_val = float(tf.get("dps") or 0.0)
+            tot_heal = int(round(float(tf.get("selfHealEff") or 0)))
+            hps_val = tot_heal / combat_s if tot_heal > 0 else 0.0
+            deaths_cnt = int(tf.get("deaths") or 0)
+            ints_cnt = int(tf.get("stopsTotal") if tf.get("stopsTotal") is not None else (tf.get("interrupts") or 0))
+            disp_cnt = int(max(int(tf.get("dispels") or 0), int(tf.get("purifyCasts") or 0)))
+        else:
+            df = ev.get("targetPlayer") or ev.get("dpsForensics") or {}
+            tot_dmg = int(round(float(df.get("dmgDone") or s_row.get("totalDamage") or 0)))
+            dps_val = float(df.get("dps") or s_row.get("dps") or 0.0)
+            tot_heal = 0
+            hps_val = 0.0
+            deaths_cnt = int(df.get("deaths") if df.get("deaths") is not None else (s_row.get("deaths") or 0))
+            ints_cnt = int(df.get("stopsTotal") if df.get("stopsTotal") is not None else (df.get("interrupts") or 0))
+            disp_cnt = int(max(int(df.get("dispels") or 0), int(df.get("purifyCasts") or 0)))
+
+        role_label = ROLE_WORD.get(bundle.role, bundle.role.title())
+        bd = "\n".join([
+            f"{bundle.player.short_name} ({bundle.player.class_name} {role_label})",
+            f"Beginner: {beg.final_grade} ({beg.raw_score:.1f} raw, {beg.penalty_steps} penalty steps)",
+            f"Intermediate: {inter.final_grade} ({inter.raw_score:.1f} raw)",
+            *pillar_lines,
+        ])
+        reason = f"Beginner {beg.final_grade} ({beg.raw_score:.1f} raw) · Intermediate {inter.final_grade} ({inter.raw_score:.1f})"
+        if beg.penalty_steps > 0:
+            rungs = "rung" if beg.penalty_steps == 1 else "rungs"
+            reason += f" · {MINUS}{beg.penalty_steps} death {rungs}"
+        v.cards.append(
+            PlayerCard(
+                rank=rank,
+                name=bundle.player.short_name,
+                role=role_label,
+                you=is_me,
+                mvp=(rank == 1),
+                reason=reason,
+                plus=plus,
+                minus=minus,
+                score=beg.raw_score,
+                points=beg.raw_score,
+                grade=beg.final_grade,
+                intermediate_grade=inter.final_grade,
+                intermediate_score=inter.raw_score,
+                penalty_steps=beg.penalty_steps,
+                breakdown=bd,
+                cls=bundle.player.class_name.upper() if bundle.player.class_name else None,
+                who=f"{bundle.player.class_name} iLvl {bundle.player.ilvl}" if bundle.player.ilvl else bundle.player.class_name,
+                guid=bundle.player.guid,
+                pillars=pillar_rows,
+                dps=round(dps_val, 1),
+                hps=round(hps_val, 1),
+                total_damage=tot_dmg,
+                total_healing=tot_heal,
+                deaths=deaths_cnt,
+                interrupts=ints_cnt,
+                dispels=disp_cnt,
+            )
+        )
+
     v.podium = v.cards[:3]
-    v.average = average(a.radars) if a.radars else None
-    names = {g: p.name for g, p in a.roster.items()}
-    awards = a.summary.awards if a.summary else []
-    v.awards = [(aw.title, aw.blurb.rstrip("."), names.get(aw.guid, aw.guid), aw.stat, aw.good)
-                for aw in sorted(awards, key=lambda aw: not aw.good)]
-    me = next((k for k, c in enumerate(v.cards) if c.you), None)
-    if me is None:
-        return v
-    you, pl = v.cards[me], a.ranking[me]
-    v.place, v.reason = you.rank, you.reason
-    v.death_at = min((d.t for d in a.deaths if d.guid == pl.guid), default=None)
-    if me:
-        v.behind_next = v.cards[me - 1].points - you.points
-        v.behind_mvp = v.cards[0].points - you.points
-        v.move_up = (move_up_title(pl.weaknesses[0] if pl.weaknesses else None),
-                     _caption([aw.title for aw in pl.awards if not aw.good], v.behind_next))
+    me_idx = next((i for i, c in enumerate(v.cards) if c.you), None)
+    if me_idx is not None:
+        me_card = v.cards[me_idx]
+        v.place = me_card.rank
+        v.reason = me_card.reason
+        if me_idx > 0:
+            v.behind_next = round(v.cards[me_idx - 1].score - me_card.score, 1)
+            v.behind_mvp = round(v.cards[0].score - me_card.score, 1)
+            top_habit = me_card.minus[0] if me_card.minus else None
+            if top_habit:
+                v.move_up = (top_habit[0], top_habit[1])
     return v

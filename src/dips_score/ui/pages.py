@@ -9,11 +9,10 @@ from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHeaderView, 
 
 from .. import names
 from ..analysis import Analysis
-from ..debrief import (DebriefView, build_view, combat_figures, combat_span, fight_cells, fight_of, fmt_time, run_auto_share,
-                       worst_fight)
+from ..debrief import (DebriefView, build_view, combat_figures, combat_span, fight_cells, fmt_time)
 from ..dungeon_view import build_bosses, build_history, build_records, history_meta, visits
-from ..scoring.group import ordinal, player_card
-from ..scoring.score import Scorecard
+from ..model.combat import ordinal
+from ..scoring.grader import ReportBundle
 from ..sources.savedvars import Run
 from ..timeline_view import fight_window
 from . import assets
@@ -67,32 +66,31 @@ def dim_label(text: str = "") -> QLabel:
 
 
 # ============================================================================ Debrief
-ROLE_NAME = {"dps": "DPS"}
+ROLE_NAME = {"dps": "DPS", "healer": "Healer", "tank": "Tank"}
 
 
 def run_meta(a: Analysis, role: bool = True) -> str:
-    """a run page's meta line: when, how long, in combat, fights, and (role) the role you were scored as"""
+    """a run page's meta line: when, how long, in combat, fights, and (role) the v1.3.0 role"""
     rd = a.data
     parts = f" ({len(rd.run.parts)} pieces)" if len(rd.run.parts) > 1 else ""
     sub = (f"{rd.run.start_time:%a %d %b %H:%M}{parts} · {fmt_time(rd.duration)} long · "
-           f"{fmt_time(a.metrics.combat_time)} in combat · {len(rd.fights)} fights")
-    return sub if a.card.empty or not role else f"{sub} · as {ROLE_NAME.get(a.card.role, a.card.role)}"
+           f"{fmt_time(a.combat_time)} in combat · {len(rd.fights)} fights")
+    r = a.bundle.role if a.bundle else a.role
+    return sub if a.bundle is None or not role else f"{sub} · as {ROLE_NAME.get(r, r)}"
 
 
 class ScoreTab(QWidget):
-    """the Debrief tab: a player's debrief for the whole run, or for the fight picked. You get your full
-    scorecard; anyone else is scored from the combat log alone (as on the Group tab)."""
+    """The Debrief tab: a player's v1.3.0 evaluation, HOW coaching habits, 5 pillars, and 3 key moments."""
     zoom = pyqtSignal(float, float)     # a fight picked: where the timeline should show (Show me is page.zoom)
 
     def __init__(self):
         super().__init__()
         self.a: Analysis | None = None
-        self.fight = -1                    # the fight showing; -1: the whole run
-        self.cards: list[Scorecard] = []   # the picked player's card for each fight
-        self.others: list[float] = []      # your runs' shares in combat, up to this one (app.py sets it)
-        self.span = None                   # the run's time in combat and length (debrief.combat_span)
+        self.fight = -1
+        self.others: list[float] = []
+        self.span = None
         self.cells: list = []
-        self.deaths: list = []             # the picked player's
+        self.deaths: list = []
         self.page = DebriefPage()
         self.page.picked.connect(self._pick)
         self.who = QComboBox()
@@ -122,7 +120,8 @@ class ScoreTab(QWidget):
         self.who.blockSignals(True)
         self.who.clear()
         if a:
-            ranks = {pl.guid: pl.rank for pl in a.ranking}
+            ranked = sorted(a.party.reports, key=lambda r: -r.beginner.raw_score) if a.party else []
+            ranks = {r.player.guid: idx for idx, r in enumerate(ranked, 1)}
             players = sorted(a.roster.values(), key=lambda p: (not p.is_me, ranks.get(p.guid, 9)))
             for p in players:
                 place = f"  ({ordinal(ranks[p.guid])})" if p.guid in ranks else ""
@@ -131,45 +130,49 @@ class ScoreTab(QWidget):
                     self.who.setItemIcon(self.who.count() - 1, ic)
                 self.who.setItemData(self.who.count() - 1, text_color(p), Qt.ItemDataRole.ForegroundRole)
             idx = self.who.findData(keep) if keep else -1
-            self.who.setCurrentIndex(idx if idx >= 0 else 0)   # you, by default
+            self.who.setCurrentIndex(idx if idx >= 0 else 0)
         self.who.blockSignals(False)
         self._who_changed()
 
     def _who_changed(self):
         a, guid = self.a, self._guid()
-        self.cards, self.cells, self.deaths = [], [], []
+        self.cells, self.deaths = [], []
         if a and guid:
-            p = a.roster[guid]
-            me = self._is_me()
-            self.who.setToolTip(
-                "your full scorecard, from the add-on and the combat log" if me else
-                f"scored from the combat log as {(p.role or 'DPS').lower() if p.role != 'DPS' else 'a damage dealer'} "
-                f"(the add-on only records your own presses and movement)")
-            self.cards = [fr.card if me else player_card(a, guid, [(fr.fight.start, fr.fight.end)]) for fr in a.fights]
-            self.cells = fight_cells(a, guid, self.cards)
+            p = a.roster.get(guid)
+            r_label = ROLE_NAME.get((p.role or "dps").lower(), "DPS") if p else "Player"
+            self.who.setToolTip(f"Evaluated from the combat log as {r_label}")
+            self.cells = fight_cells(a, guid)
             self.deaths = [d for d in a.deaths if d.guid == guid]
         self.show_whole()
 
     # ------------------------------------------------------------------ showing
     def _window(self, i: int) -> tuple[float, float]:
-        f = self.a.fights[i].fight
+        f = self.a.data.fights[i]
         return fight_window(f.start, f.end)
 
-    def _show(self, card: Scorecard, share: float | None, deaths: int, title: str, sub: str, fight: int | None,
-              m=None):
-        """fight: where "Show me" zooms (None: the fight whose card lost the most in the fix's category); m: your
-        Metrics for the melee share line (None: another player's, not measured)"""
-        view = build_view(card, self.cells, share, deaths, self._is_me())
-        view.auto_share = run_auto_share(m) if m is not None and view.categories else None
-        if view.fix and fight is None:
-            fight = worst_fight(self.cards, view.fix.category)
-        role = ROLE_NAME.get(card.role, card.role)
+    def _bundle_for(self, guid: str) -> ReportBundle | None:
+        a = self.a
+        if a is None:
+            return None
+        if a.party:
+            for r in a.party.reports:
+                if r.player.guid == guid:
+                    return r
+            p = a.roster.get(guid)
+            if p:
+                for r in a.party.reports:
+                    if r.player.short_name.lower() == p.name.lower():
+                        return r
+        return a.bundle if self._is_me() else None
+
+    def _show(self, bundle: ReportBundle | None, title: str, sub: str, fight: int | None):
+        view = build_view(bundle, self.cells, note=self.a.grader_error or "" if self.a else "")
+        role = ROLE_NAME.get(bundle.role, bundle.role) if bundle else ""
         whose = "your" if self._is_me() else f"{self.a.roster[self._guid()].name}'s"
-        self.page.show_view(view, title, sub if card.empty else f"{sub} · as {role}",
-                            self._window(fight) if view.fix and fight is not None else None, whose, self.fight >= 0)
+        self.page.show_view(view, title, f"{sub} · as {role}" if bundle else sub,
+                            self._window(fight) if fight is not None else None, whose, self.fight >= 0)
 
     def set_others(self, others: list[float]):
-        """your runs' shares in combat, up to this one: the range beside its own, on the whole run's debrief"""
         self.others = others
         if self.fight < 0:
             self.page.combat.set(combat_figures(self.span, others))
@@ -184,46 +187,31 @@ class ScoreTab(QWidget):
             return
         rd = a.data
         zone = names.titled(rd.run.id, rd.run.zone)
-        when = run_meta(a, role=False)     # _show adds the role of the card it shows
+        when = run_meta(a, role=False)
         self.span = combat_span(a)
         self.page.combat.set(combat_figures(self.span, self.others))
-        if self._is_me():
-            sync = "; ".join(s.describe() for s in rd.sync if s.anchors) or "no clock anchors"
-            if rd.has_combat_log and not rd.has_advanced:
-                sync += " · advanced logging: off"
-            self._show(a.card, a.damage[1] if a.damage else None, len(self.deaths), zone,
-                       f"{when} · sync: {sync}", None, a.metrics)
-            return
-        pl = next((x for x in a.ranking if x.guid == self._guid()), None)
-        p = a.roster[self._guid()]
-        sub = when + (f" · placed {ordinal(pl.rank)} of {len(a.ranking)}" if pl else "")
-        self._show(pl.card if pl else player_card(a, p.guid), None, len(self.deaths), f"{p.name} - {zone}",
-                   sub, None)
+        bundle = self._bundle_for(self._guid())
+        title = zone if self._is_me() else f"{a.roster[self._guid()].name} - {zone}"
+        self._show(bundle, title, when, None)
 
     def _pick(self, i: int):
-        """a fight picked (or Whole run): its debrief, and the Timeline tab zoomed to the fight; a rescore redraws
-        with show_fight, so it stays on the tab it's on"""
         self.show_fight(i)
         if self.fight >= 0:
             self.zoom.emit(*self._window(self.fight))
 
     def show_fight(self, i: int):
-        """one fight's debrief (-1: the whole run)"""
         a = self.a
-        if not a or not self._guid() or not 0 <= i < len(a.fights):
+        if not a or not self._guid() or not 0 <= i < len(a.data.fights):
             self.show_whole()
             return
         self.fight = i
-        self.page.combat.set([])        # the run's, not a fight's
-        fr = a.fights[i]
-        f = fr.fight
-        me = self._is_me()
+        self.page.combat.set([])
+        f = a.data.fights[i]
         kill = "" if f.killed is None else (" - killed" if f.killed else " - wipe")
-        who = "" if me else f"{a.roster[self._guid()].name} · "
-        deaths = len(fight_of(self.deaths, a.data.fights).get(i, []))
+        who = "" if self._is_me() else f"{a.roster[self._guid()].name} · "
         zone = names.titled(a.data.run.id, a.data.run.zone)
-        self._show(self.cards[i], fr.damage[1] if me and fr.damage else None, deaths, f"{f.label}{kill}",
-                   f"{who}{zone} · at {fmt_time(f.start)} · {f.duration:.0f}s", i, fr.metrics if me else None)
+        self._show(self._bundle_for(self._guid()), f"{f.label}{kill}",
+                   f"{who}{zone} · at {fmt_time(f.start)} · {f.duration:.0f}s", i)
 
 
 # ============================================================================ Dungeon page

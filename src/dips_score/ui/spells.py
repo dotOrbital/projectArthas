@@ -339,11 +339,9 @@ class SpellsTab(QScrollArea):
 
 
 def _refused(r) -> list[tuple[str, str]]:
-    """"32 · 12%", the share in gD past REFUSED; "–" with no presses, or another player's (not in the log)"""
+    """"32 · 12%" in neutral ink (informational only; macros normally trigger refused casts); "–" with no presses."""
     if r.refused_share is None:
         return [(NA, "v")]
-    if r.refused_share > REFUSED:
-        return [(f"{r.refused} · ", "v"), (f"{r.refused_share:.0%}", "bad")]
     return [(f"{r.refused} · {r.refused_share:.0%}", "v")]
 
 

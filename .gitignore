@@ -9,3 +9,6 @@ assets/*
 .shots/
 .superpowers/
 graphify-out/
+frontend/node_modules/
+frontend/dist/
+reports/

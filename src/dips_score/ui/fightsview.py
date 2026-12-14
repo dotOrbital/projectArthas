@@ -31,7 +31,7 @@ PRICE_PX = (46, 40)      # the plate's price
 GROUP_COLS = ((140, 54), (128, 50))     # Group: the names' widest, and the damage and healing columns (narrow)
 FACT_W = 136             # The pull and Danger: the labels' column, its widest ("SINCE THE LAST FIGHT") ~117
 ROW = Qt.ItemDataRole.UserRole + 1
-LEFT = "Left on the table · estimate — only time you were free to act"
+LEFT = "Left on the table · estimate (only time you were free to act)"
 NO_FIGHTS = ("No fights yet. Turn on the combat log in game (/combatlog) and fight something: each fight shows up here "
              "(and on the overlay) a few seconds after it ends.")
 COUNTED = ("Cooldowns that sat ready while you were free (not moving for cast-time spells, not out of mana, not "

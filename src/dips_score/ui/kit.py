@@ -19,7 +19,7 @@ from . import theme
 from .theme import tok
 
 MINUS = "−"
-GRADES = ("S", "A", "B", "C", "D", "F")
+GRADES = ("S+", "S", "S-", "A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "F")
 HEAD_H = 71          # a page's head: the title, the meta line and the gold rule under them
 SECTION_H = 1 + 12 + 25 + 6     # a section's head (SectionHead): its rule, padding and label tab
 
@@ -310,14 +310,17 @@ class Hero(Part):
             ink = tok("mu") if self.big == "–" else tok(self.ink)   # "–": nothing to show, so it reads as a dash
             text_at(p, f, ink, 0, baseline(f, top, lh), ticker(self.big, self.p))
         if self.suffix in GRADES:
-            gpx, pv, ph = (46, 4, 10) if self.narrow else (56, 5, 12)
+            two = len(self.suffix) > 1
+            if self.narrow:
+                gpx, pv, ph = (42, 4, 7) if two else (46, 4, 10)
+            else:
+                gpx, pv, ph = (50, 5, 9) if two else (56, 5, 12)
             g = font(gpx, 700, num=True)
-            r = QRectF(x + 10, top + 6, adv(g, self.suffix) + 2 * ph + 4, gpx + 2 * pv + 4)
+            r = QRectF(x + (8 if two else 10), top + 6, adv(g, self.suffix) + 2 * ph + 4, gpx + 2 * pv + 4)
             if p:
                 p.setOpacity(min(1.0, self.p / 0.78))      # the grade appears as the number lands
                 box(p, r, tok("gold"), width=2)
-            text_at(p, g, theme.grade_color(self.suffix), r.x() + 2 + ph, baseline(g, r.y() + 2 + pv, gpx), self.suffix)
-            if p:
+                text_at(p, g, theme.grade_color(self.suffix), r.x() + 2 + ph, baseline(g, r.y() + 2 + pv, gpx), self.suffix)
                 p.setOpacity(1)
         elif self.suffix and p:
             px, npx, weight, dx, dy = self.unit
@@ -507,11 +510,13 @@ class BarRows(Part):
                     rule(p, 0, y, w, tok("ln"))
                 y += 1
             if p:
-                nw = line(p, nf, tok("tx"), 0, y + 3, 18, row.name)
+                max_nw = max(40.0, self.name_w - (42.0 if row.note else 10.0))
+                nw = line(p, nf, tok("tx"), 0, y + 3, 18, elide(nf, row.name, max_nw))
                 if row.note:
                     line(p, font(13), tok("mu"), nw + 6, y + 3, 18, row.note)
                 if row.fraction > 0:
-                    p.fillRect(QRectF(self.name_w, y + 3 + 4, self.bar_w * row.fraction * bar_fraction(self.p, k), 10),
+                    max_bw = max(20.0, min(float(self.bar_w), w - self.name_w - 64.0))
+                    p.fillRect(QRectF(self.name_w, y + 3 + 4, max_bw * row.fraction * bar_fraction(self.p, k), 10),
                                tok(row.ink))
                 line(p, vf, tok("tx"), w - adv(vf, row.value_text), y + 3, 18, row.value_text)
             y += 3 + 18 + 3

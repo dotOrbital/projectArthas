@@ -21,7 +21,7 @@ from .theme import tok
 from .tokens import ink_for
 
 PLATE_W = 420
-BANDS = (("S", 90, 100), ("A", 80, 90), ("B", 70, 80), ("C", 60, 70), ("D", 45, 60))
+BANDS = (("S", 90, 100), ("A", 80, 90), ("B", 70, 80), ("C", 60, 70), ("D", 50, 60))
 VIEW_W = 640        # the mock-up's chart is drawn 640 x 330: x stretches with the page, y stays
 TAB_GAP = 4         # under a label tab, before what it names
 
@@ -67,9 +67,9 @@ class ScoreLine(Part):
         v = self.view
         vs, n = v.visits[::-1], len(v.visits)        # oldest first
         low = min((x.score if x.card_score is None else x.card_score for x in vs
-                   if x.score is not None or x.card_score is not None), default=45.0)
-        floor = min(45, 5 * math.floor(low / 5))
-        bands = BANDS + ((("F", floor, 45),) if floor < 45 else ())
+                   if x.score is not None or x.card_score is not None), default=50.0)
+        floor = min(50, 5 * math.floor(low / 5))
+        bands = BANDS + ((("F", floor, 50),) if floor < 50 else ())
 
         def X(i: int) -> float:
             return ox + sx * (556 if n == 1 else 44 + i * 512 / (n - 1))

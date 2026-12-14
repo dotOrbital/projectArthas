@@ -4,10 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "projectArthas"
-version = "0.26.0"
+version = "0.28.1"
 description = "Scores a WoW dungeon run from the projectArthas addon's input log and WoWCombatLog.txt"
 requires-python = ">=3.13"
-dependencies = ["PyQt6>=6.6"]
+dependencies = [
+    "PyQt6>=6.6",
+    "pywebview>=5.3",
+    "pystray>=0.19",
+    "Pillow>=10.0",
+]
 
 [project.scripts]
 projectArthas = "dips_score.__main__:main"

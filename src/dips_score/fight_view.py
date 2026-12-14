@@ -8,8 +8,8 @@ from datetime import datetime
 
 from .debrief import auto_share, fmt_time
 from .live.summary import idle_words
-from .scoring.group import ordinal
-from .scoring.usable import across
+from .model.combat import ordinal
+from .model.usable import across
 
 CLEAN, LOW = 0.90, 0.60      # efficiency from which a fight is clean (gS), and under which it's poor (gD)
 SWINGS, SHOTS, IDLE = "Swings lost", "Shots lost", "Idle with resource"
@@ -40,6 +40,7 @@ class FightView:
     group: list[tuple[str, int, int, bool]] | None = None   # (name, damage, healing, is you), most damage first
     group_line: str | None = None
     auto_share: tuple[str, float] | None = None     # ("Melee 46% of your damage", share) over the losses
+    pvp_recap: dict | None = None                   # chronological PvP back-and-forth exchange recap
 
 
 
@@ -190,6 +191,17 @@ def build_fight(d: dict) -> FightView:
     if not d.get("healing_role"):
         v.auto_share = auto_share((d.get("auto") or {}).get("damage"), (d.get("ranged") or {}).get("damage"),
                                   d["damage"])
+    pvp_recap = d.get("pvp_recap")
+    if pvp_recap:
+        v.pvp_recap = pvp_recap
+        res = d.get("result") or ""
+        v.big = "LOST" if res == "you died" else ("WON" if res == "killed" else "PVP")
+        v.unit = None
+        v.caption = pvp_recap.get("outcome_label") or "Player vs. Player Exchange"
+        v.verdict = pvp_recap.get("narrative") or v.verdict
+        v.gap = None
+        v.rows = []
+        v.left_on_table = None
     return v
 
 

@@ -176,7 +176,7 @@ class ShellTests(unittest.TestCase):
 
         def analysed(r, _paths):
             return SimpleNamespace(data=SimpleNamespace(run=r, start=r.start_time, duration=r.length),
-                                   card=SimpleNamespace(empty=True))
+                                   bundle=None)
         start = datetime(2026, 11, 18, 23, 30)          # the fight is 530 s to 642 s into the visit
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"APPDATA": tmp}):
             w = Window(Paths(Path(tmp) / "no game"))
@@ -187,7 +187,7 @@ class ShellTests(unittest.TestCase):
             w.fight_list.set_fights([fight])
             later = start.replace(minute=50)
             with mock.patch("dips_score.analysis.load_saved", return_value=(None, [run("r7", start, 300.0)])) as load, \
-                    mock.patch("dips_score.analysis.analyze", analysed), mock.patch("dips_score.analysis.rescore"):
+                    mock.patch("dips_score.analysis.analyze", analysed):
                 w.reload()                                  # the visit, as the game last saved it
                 w._mode("fights")
                 self.assertFalse(w.fight_detail.plate.has_button)     # the fight came after that save
@@ -249,7 +249,7 @@ class ShellTests(unittest.TestCase):
         def analysed(r, _paths):
             return SimpleNamespace(data=SimpleNamespace(run=r, start=r.start_time, duration=900.0,
                                                         player_guid=who["guid"], lines=[], events=[]),
-                                   card=SimpleNamespace(empty=True))
+                                   bundle=None)
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"APPDATA": tmp}):
             saved = Path(tmp) / "dips-Score.lua"
             saved.write_text("", encoding="utf-8")
@@ -259,8 +259,8 @@ class ShellTests(unittest.TestCase):
             for tab in (w.score, w.group, w.pulls, w.spells, w.timeline_tab):
                 tab.set_analysis = lambda _a: None
             p1 = mock.patch("dips_score.analysis.load_saved", return_value=(None, [run]))
-            p2, p3 = mock.patch("dips_score.analysis.analyze", analysed), mock.patch("dips_score.analysis.rescore")
-            for p in (p1, p2, p3):
+            p2 = mock.patch("dips_score.analysis.analyze", analysed)
+            for p in (p1, p2):
                 p.start()
                 self.addCleanup(p.stop)
             w.reload()
@@ -312,10 +312,9 @@ class ShellTests(unittest.TestCase):
                 load.return_value = (None, [r6, r7, run("r8", 40)])
                 w.reload()                                  # the game saved a new visit: it opens
                 self.assertEqual(shown[-1], "r8")
-            with mock.patch("dips_score.analysis.rescore"):
-                for key in (("r6", 1), ("r6", 2)):          # the log changed under it: analysed again
-                    w.wanted.add("r6")
-                    w._arrived("r6", key, SimpleNamespace(card=SimpleNamespace(empty=True)), "")
+            for key in (("r6", 1), ("r6", 2)):          # the log changed under it: analysed again
+                w.wanted.add("r6")
+                w._arrived("r6", key, SimpleNamespace(bundle=None), "")
             self.assertEqual([k for k in w.cache if k[0] == "r6"], [("r6", 2)])
 
     def test_raids_have_their_own_section(self):
@@ -345,7 +344,7 @@ class ShellTests(unittest.TestCase):
                 w.reload()
                 w.mode_raids.click()                        # no raids yet
                 self.assertEqual((zones(), w.left_stack.currentIndex()), ([], 0))
-                self.assertIn("Tick Raids", w.status_text)
+                self.assertIn("No raids recorded", w.status_text)
                 w.mode_dungeons.click()
                 self.assertEqual((zones(), shown[-1]), (["Scarlet Monastery   (1)"], "r6"))
                 load.return_value = (None, [sm, run("m1", "Molten Core", "raid", 30)])
@@ -407,11 +406,11 @@ class ShellTests(unittest.TestCase):
                 self.assertTrue(row().text(0).startswith("Wed 18 Nov"))
                 w.set_name("r6", "guild run with Anna")
                 self.assertEqual((row().text(0), row().toolTip(0)), ("guild run with Anna", "Wed 18 Nov  22:00"))
-                self.assertEqual(w.score.page.title, "Blackfathom Deeps — guild run with Anna")
+                self.assertEqual(w.score.page.title, "Blackfathom Deeps: guild run with Anna")
                 w.mode_fights.click()
                 w.set_name(fight["id"], "the oracle")
                 self.assertEqual(w.fight_list.item(0).text(), "the oracle")
-                self.assertEqual(w.fight_detail.page.title, "Blackfathom Oracle — the oracle")
+                self.assertEqual(w.fight_detail.page.title, "Blackfathom Oracle: the oracle")
                 w.mode_dungeons.click()
                 w.set_name("r6", "")
                 self.assertEqual(w.score.page.title, "Blackfathom Deeps")
@@ -461,38 +460,22 @@ class ShellTests(unittest.TestCase):
                 w.live.history.load()
                 self.assertEqual(w.live.history.fights, [])
 
-    def test_new_weights_redraw_group_and_timeline(self):
-        """a weights change scores the run showing again on the Debrief, Group and Timeline, and keeps the tab, the
-        Timeline's view, the Debrief's fight and a spell lit from Spells"""
+    def test_ruleset_change_clears_cache_and_reloads(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt6.QtWidgets import QApplication
-        app = QApplication.instance() or QApplication([])  # noqa: F841 (kept alive for the window)
+        app = QApplication.instance() or QApplication([])  # noqa: F841
         from dips_score.config import Paths
         from dips_score.ui.app import Window
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"APPDATA": tmp}):
             w = Window(Paths(Path(tmp) / "no game"))
             w.live.timer.stop()
-            a = SimpleNamespace(data=SimpleNamespace(run=SimpleNamespace(id="r6")))
-            w.current, w.cache = a, {("r6",): a}
-            w.stack.setCurrentIndex(1)
-            w.tabs.setCurrentWidget(w.spells)
-            w.timeline.set_view(400.0, 425.0)
-            w.timeline.highlight("me", "Judgement")
-            w.score.fight = 2
-            # the lanes' own set_analysis starts over: the whole run, nothing lit
-            with mock.patch("dips_score.analysis.rescore") as rescore, \
-                    mock.patch.object(w.score, "set_analysis"), mock.patch.object(w.score, "show_fight") as fight, \
-                    mock.patch.object(w.group, "set_analysis") as group, \
-                    mock.patch.object(w.timeline_tab, "set_analysis",
-                                      side_effect=lambda _a: w.timeline.set_data(None)) as timeline:
-                w._rescore()
-            rescore.assert_called_once_with(a)
-            group.assert_called_once_with(a)
-            timeline.assert_called_once_with(a)
-            fight.assert_called_once_with(2)
-            self.assertIs(w.tabs.currentWidget(), w.spells)
-            self.assertEqual((w.timeline.v0, w.timeline.v1), (400.0, 425.0))
-            self.assertEqual((w.timeline.hl_guid, w.timeline.hl_spell), ("me", "Judgement"))
+            w.cache = {("r6",): SimpleNamespace()}
+            w.scores = {("r6",): "87 A+"}
+            w.keys = {"r6": ("r6",)}
+            with mock.patch.object(w, "reload") as rel:
+                w._ruleset_changed("midnight")
+            self.assertEqual((w.cache, w.scores, w.keys), ({}, {}, {}))
+            rel.assert_called_once()
 
     def test_habit_to_fix_opens_fights(self):
         """R8: the Habits plate's Open Fights switches the rail to Fights mode"""
@@ -557,6 +540,7 @@ class ShellTests(unittest.TestCase):
             w.run_rows["r1"] = None         # it came in (it couldn't be analysed)
             fights.append(at(0.5))
             w.live.fight.emit(fights[-1])
+            w.profile_debounce.timeout.emit()
             self.assertTrue(saved.exists())
             self.assertFalse(page.body.isHidden() or page.foot.isHidden())
             self.assertTrue(page.need.isHidden())
@@ -1097,10 +1081,6 @@ class ShellTests(unittest.TestCase):
             good = w.run_rows["r1"]
             w._arrived("r1", ("r1",), None, "")
             self.assertIs(w.run_rows["r1"], good)
-            w.mode_profile.click()
-            with mock.patch.object(w, "_show_profile") as show:
-                w._rescore()
-            show.assert_called()
 
     def loading_window(self, tmp, runs):
         """a window whose runs are asked for but don't come in until _arrived is called (the loader's thread)"""
@@ -1115,16 +1095,13 @@ class ShellTests(unittest.TestCase):
         load = mock.patch("dips_score.analysis.load_saved", return_value=(None, runs))
         load.start()
         self.addCleanup(load.stop)
-        rescore = mock.patch("dips_score.analysis.rescore")
-        rescore.start()
-        self.addCleanup(rescore.stop)
         w.reload()
         return w
 
     def arrive(self, w, rid):
         """the loader's answer for a run asked for"""
         key = next(k for r, k, _u in w.asked if r == rid)
-        a = SimpleNamespace(data=SimpleNamespace(run=w.by_id[rid]), card=SimpleNamespace(empty=True))
+        a = SimpleNamespace(data=SimpleNamespace(run=w.by_id[rid]), bundle=None)
         w._arrived(rid, key, a, "")
         return a
 
@@ -1224,7 +1201,11 @@ class ShellTests(unittest.TestCase):
         runs = [self.visit("r6", 10), self.visit("r7", 20)]
 
         def analysed(r, _paths):
-            return SimpleNamespace(data=SimpleNamespace(run=r), card=SimpleNamespace(empty=False, total=87, grade="A"))
+            return SimpleNamespace(
+                data=SimpleNamespace(run=r),
+                bundle=SimpleNamespace(beginner=SimpleNamespace(raw_score=87, final_grade="A+")),
+                grader_error=None,
+            )
 
         def window():
             load.return_value = (None, [])
@@ -1236,19 +1217,19 @@ class ShellTests(unittest.TestCase):
             w.reload()
             return w
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"APPDATA": tmp}), \
-                mock.patch("dips_score.analysis.load_saved") as load, mock.patch("dips_score.analysis.rescore"):
+                mock.patch("dips_score.analysis.load_saved") as load:
             with mock.patch("dips_score.analysis.analyze", side_effect=analysed) as analyze:
                 w = window()
                 self.assertEqual((w.current.data.run.id, analyze.call_count), ("r7", 1))
                 w._warm_up()                                # the 3 s timer's, with the loader inline
-                self.assertEqual((analyze.call_count, len(w.cache), list(w.scores.values())), (2, 1, ["   87 A"]))
-                self.assertTrue(w.tree.topLevelItem(0).child(1).text(0).endswith("87 A"))
+                self.assertEqual((analyze.call_count, len(w.cache), list(w.scores.values())), (2, 1, ["   87 A+"]))
+                self.assertTrue(w.tree.topLevelItem(0).child(1).text(0).endswith("87 A+"))
                 self.assertNotIn("Getting runs ready", w.status.text())
             with mock.patch("dips_score.analysis.analyze") as analyze:
                 again = window()
                 again.tree.setCurrentItem(again.tree.topLevelItem(0).child(1))
                 analyze.assert_not_called()
-                self.assertEqual((again.current.data.run.id, again.current.card.total), ("r6", 87))
+                self.assertEqual((again.current.data.run.id, again.current.bundle.beginner.raw_score), ("r6", 87))
             self.assertEqual(sorted(f.name for f in (Path(tmp) / "dips-score" / "cache" / "analysis").iterdir()),
                              ["r6.pkl", "r7.pkl"])
 

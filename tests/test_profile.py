@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from dips_score import removed  # noqa: E402
 from dips_score.live import profile_history as ph  # noqa: E402
 from dips_score.live import profile_runs  # noqa: E402
-from dips_score.scoring.score import RULES  # noqa: E402
+from dips_score.scoring.grader import SCHEMA_VERSION as RULES  # noqa: E402
 from dips_score.live.profile import label, profile  # noqa: E402
 from dips_score.profile_view import build_profile, combat_shares, mine, run_row  # noqa: E402
 
@@ -344,7 +344,7 @@ class History(unittest.TestCase):
         # a score is kept over none (its combat log is gone)
         self.assertEqual(profile_runs.merge(kept, {"r1": run(40, parts=["r1"], score=None)})["r1"]["score"], 85.0)
         # scored by other rules: kept as it was, and not graded with today's
-        for old in (run(1, parts=["r1"], rules=RULES - 1), {k: v for k, v in run(1, parts=["r1"]).items() if k != "rules"}):
+        for old in (run(1, parts=["r1"], rules="1.2.0"), {k: v for k, v in run(1, parts=["r1"]).items() if k != "rules"}):
             r = profile_runs.merge(profile_runs.pack({"r1": old}, T0), {})["r1"]
             self.assertEqual((r["score"], r["presses"]), (85.0, 100))
             now = lambda *rs: profile([fight(1)], None, {}, list(rs), T0)["now"]["grades"]["damage"]  # noqa: E731
@@ -417,8 +417,7 @@ class View(unittest.TestCase):
         kw["cooldowns"] = []
         self.assertEqual(title(), "You click instead of pressing keys")
         runs[0].update(by_key=499, by_click=1)
-        self.assertEqual(title(), "The game turns down your presses")
-        runs[0].update(failed=100)
+        # high refused presses are normal with multi-spell macros and must not trigger a warning plate
         self.assertEqual(title(), "Your healing lands")                                     # nothing to change
         self.assertEqual(title(spec="Retribution"), "Your last 15 days were clean")
 
@@ -491,9 +490,8 @@ class View(unittest.TestCase):
         self.assertEqual([title(.7, (.7, 500)), title(.7, (.8, 500)), title(.7, (.69, 500))], [none, none, bad])
         self.assertEqual([title(.7, (.8, 499)), title(.7, (.5, 500))], [bad, bad])        # not shown in Before
         self.assertEqual(title(.7, (.696, 500)), none)                                    # the same displayed figure
-        p = page(many(), [run(1, presses=100, failed=200, casts=300)]).plate                # 500 casts tried
-        self.assertEqual((p.title, p.figure, p.caption), ("The game turns down your presses", "40% refused",
-                                                          "200 of 500 casts tried, in 1 recorded run"))
+        # refused presses never trigger a warning plate even at 40%+
+        self.assertIsNone(page(many(), [run(1, presses=100, failed=200, casts=300)]).plate)
         self.assertIsNone(page(many(), [run(1, presses=900, failed=200, casts=299)]).plate)
 
     def test_plate_without_the_new_figures(self):
@@ -600,17 +598,16 @@ class View(unittest.TestCase):
     def test_run_rows(self):
         def a(guid="A", role="dps", combat=600.0, me=NS(role="DPS"), grade="B", total=72.0):
             run_ = NS(start_time=T0, id="r", parts=["r"], player_name="Bao", kind="party")
-            m = NS(combat_time=combat, presses=9, by_key=8, by_click=1, failed=2, casts=7, moving_time=1.5,
-                   move_interrupts=1, wasted_cast_time=0.5)
-            card = NS(empty=False, grade=grade, total=total, role=role, categories=[], points_lost=lambda: [])
+            bundle = NS(role=role, beginner=NS(raw_score=total, final_grade=grade), pillars=[])
             fight_ = NS(start=100.0, end=100.0 + combat, duration=combat)
             return NS(data=NS(run=run_, player_guid=guid, duration=900.0, fights=[fight_], combat_time=combat,
-                              segment_spans=[(0.0, 900.0)]), pulls=[NS(start=50.0)], metrics=m, card=card,
-                      summary=None, deaths=[], wipes=[], me=me, role=role)
+                              segment_spans=[(0.0, 900.0)]), pulls=[NS(start=50.0)], bundle=bundle,
+                      combat_time=combat, grader_error=None, summary=None, deaths=[], wipes=[], me=me, role=role)
         r = run_row(a())
         self.assertEqual(r, {"me": "A", "parts": ["r"], "name": "Bao", "start": T0, "role": "damage",
-                             "score": 72.0, "grade": "B", "rules": RULES, "in_combat": 600 / 650, "kind": "party", "presses": 9, "by_key": 8, "by_click": 1, "failed": 2, "casts": 7, "combat_time": 600.0,
-                             "moving_time": 1.5, "move_interrupts": 1, "wasted_cast_time": 0.5})
+                             "score": 72.0, "grade": "B", "rules": RULES, "in_combat": 600 / 650, "kind": "party",
+                             "presses": 0, "by_key": 0, "by_click": 0, "failed": 0, "casts": 0, "combat_time": 600.0,
+                             "moving_time": 0.0, "move_interrupts": 0, "wasted_cast_time": 0.0})
         short, unknown = run_row(a(combat=20.0)), run_row(a(guid=None, role="healer", me=None))
         self.assertEqual((short["role"], short["score"]), (None, None))     # too short to compare: no grade
         self.assertIsNone(unknown["role"])                                  # no combat log: "healer" is only a default

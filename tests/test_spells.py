@@ -101,12 +101,14 @@ class SpellsViewTests(unittest.TestCase):
         self.assertEqual(v.all_rows[-1].name, "Exorcism")
         self.assertEqual(v.fix, ("Consecration sat ready 75 s", "~1,177 damage", "about 8 more casts"))
         self.assertEqual(v.show, (382.3, 478.1, "Consecration"))
-        # refusals among the damage abilities (not Holy Light's 5 of 12 or Exorcism's 1 of 1), then the next cooldown
-        self.assertEqual(v.next_rows, [("Holy Strike refused on 109 of 288 presses", "38% refused"),
-                                       ("Judgement sat ready 20 s", "~167 damage")])
-        self.assertEqual(v.verdict, "Melee and Seal of Command did 63% of your damage. Holy Strike was refused on "
-                                    "109 of 288 presses, and Consecration sat ready for 75 s.")
-        self.assertEqual(v.refused_most, "Holy Strike")
+        # refused presses are informational only (multi-spell macros trigger them normally and are never flagged)
+        self.assertEqual(v.next_rows, [("Judgement sat ready 20 s", "~167 damage")])
+        self.assertEqual(v.verdict, "Melee and Seal of Command did 63% of your damage. Consecration sat ready for 75 s.")
+        self.assertIsNone(v.refused_most)
+        # without cooldowns, high refused counts still produce no fix plate, no warning rows, and no refusal verdict
+        no_cd = spells_view(rows(SPELLS), COMBAT, None)
+        self.assertEqual((no_cd.fix, no_cd.next_rows, no_cd.refused_most), (None, [], None))
+        self.assertEqual(no_cd.verdict, "Melee and Seal of Command did 63% of your damage.")
 
     def test_spells_healer(self):
         heals = rows([("Flash Heal", 40, 0, 0, 20000, 5000, 40, 4), ("Renew", 30, 0, 0, 30000, 10000, 120, 12),

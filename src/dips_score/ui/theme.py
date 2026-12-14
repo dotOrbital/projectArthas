@@ -113,7 +113,7 @@ def load_fonts() -> None:
 
 
 def grade_color(grade: str) -> QColor:
-    return tok({"S": "gS", "A": "gA", "B": "gB", "C": "gC"}.get(grade, "gD"))
+    return tok({"S": "gS", "A": "gA", "B": "gB", "C": "gC"}.get((grade or "")[:1], "gD"))
 
 
 def _c(c: QColor) -> str:

@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidg
 
 from ..debrief import display_name, fmt_time
 from ..dungeon_view import MINUS, BossRow, HistoryView, bosses_text, day, last_word
-from ..scoring.score import grade
+from ..scoring.grader import grade_for_score as grade
 from . import theme
 from .debrief import NARROW
 from .historytab import TAB_GAP, dot

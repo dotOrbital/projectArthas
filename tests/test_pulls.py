@@ -135,7 +135,7 @@ class PullsViewTests(unittest.TestCase):
         self.assertEqual(v.slide, (0.9, 0.44, 4, "15:24", "17:10"))
         self.assertEqual(slide_note(slide_rows(rows)), "15:24 to 17:10: four pulls, gaps of 5–10 s, mana 90% to 44%")
         self.assertEqual(v.verdict, "You never entered a pull under 50% health. Mana slid from 90% to 44% over four "
-                                    "quick pulls, and the 18:15 pull — three packs joined mid-fight — is where you died.")
+                                    "quick pulls, and the 18:15 pull (three packs joined mid-fight) is where you died.")
         self.assertEqual(fix_plate(v.fix), ("18:15 · 105 s · 4 packs, 3 joined mid-fight", "44% mana",
                                             "when you entered · you died",
                                             "Rest when mana is under 50% before the next pull"))
@@ -153,7 +153,7 @@ class PullsViewTests(unittest.TestCase):
                           ("1:00", None, None, "Anaruz", False, 1, True, 20)])
         self.assertEqual([r.died for r in v.rows], [["Anaruz"], ["Bao"]])   # everyone, by first name
         self.assertEqual((v.fix.at, v.lowest_hp, v.under_half_mana, v.slide), ("1:00", None, [], None))
-        self.assertEqual(v.verdict, "The 1:00 pull — one pack joined mid-fight — is where you died.")
+        self.assertEqual(v.verdict, "The 1:00 pull (one pack joined mid-fight) is where you died.")
         self.assertEqual(fix_plate(v.fix), ("1:00 · 35 s · 2 packs, 1 joined mid-fight", None, "you died", None))
         self.assertEqual([n for n, _, _ in safety_figures(v)], ["–", "–", "1", "1"])
         quiet = build_pulls(stub_run([]))

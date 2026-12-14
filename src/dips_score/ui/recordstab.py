@@ -187,7 +187,7 @@ class Board(Part):
     def _link(self, p, y, w):
         """"Best on each boss (6) · today 5 of 6 at S", and "Bosses tab" on the right"""
         n = len(self.bosses)
-        s = sum(r.today is not None and r.grade == "S" for r in self.bosses)
+        s = sum(r.today is not None and r.grade.startswith("S") for r in self.bosses)
         mid, bf = y + self.LINK_H / 2, font(14, 500)
         base = baseline(bf, y, self.LINK_H)
         p.setPen(QPen(tok("tx2"), 1.6))

@@ -36,5 +36,5 @@ def get(id: str) -> str:
 
 
 def titled(id: str, original: str) -> str:
-    """the original beside your name for it ("Scarlet Monastery — guild run with Anna")"""
-    return f"{original} — {NAMES[id]}" if id in NAMES else original
+    """The original zone name beside your custom label ("Scarlet Monastery: guild run with Anna")."""
+    return f"{original}: {NAMES[id]}" if id in NAMES else original

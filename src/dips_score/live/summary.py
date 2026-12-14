@@ -59,10 +59,10 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 
 from ..model.deaths import feigns
-from ..model.roster import clean_name
-from ..scoring import usable
-from ..scoring.classes import DEFENSIVES
-from ..scoring.metrics import ENERGY, ENERGY_GCD, NEXT_SWING, WAND, auto_running, clip, count_hit, gaps, hit_table, \
+from ..model.roster import SIGNATURE, clean_name
+from ..model import usable
+from ..model.classes import DEFENSIVES
+from ..model.combat import ENERGY, ENERGY_GCD, NEXT_SWING, WAND, auto_running, clip, count_hit, gaps, hit_table, \
     swing_stats, total, union
 from ..sources.combatlog import TYPE_GUARDIAN, TYPE_PET, Event, is_my_pet
 from ..sources.spelldata import channel_duration
@@ -93,8 +93,438 @@ NOBODY = ("", "0000000000000000")
 FORBEARANCE = ("Divine Protection", "Divine Shield", "Blessing of Protection")      # not castable under it
 # not pressing one of these in a fight you lived through is no mistake: you can't attack under it, or it ends the fight
 HALTS = ("Divine Protection", "Blessing of Protection", "Ice Block", "Feign Death", "Vanish")
+AOE_MANA_SINKS = frozenset({"Consecration", "Arcane Explosion", "Holy Nova", "Hurricane", "Blizzard", "Rain of Fire", "Hellfire"})
 MASHING = {"Not yet recovered", "Another action is in progress", "Interrupted", "Spell not ready yet",
-           "Item is not ready yet", "Can't do that while moving", "Your target is dead", "No target"}
+           "Not ready yet", "You can't do that yet", "Item is not ready yet", "Can't do that while moving",
+           "Your target is dead", "No target"}
+
+_SPELL_TO_CLASS = {sp: cls for cls, sps in SIGNATURE.items() for sp in sps}
+PVP_TRINKETS = frozenset({
+    "PvP Trinket", "Insignia of the Alliance", "Insignia of the Horde",
+    "Will of the Forsaken", "Escape Artist", "Every Man for Himself", "Stoneform",
+})
+PVP_CC_SPELLS = frozenset({
+    "Hammer of Justice", "Silence", "Psychic Scream", "Mind Control", "Polymorph", "Frost Nova",
+    "Counterspell - Silenced", "Cheap Shot", "Kidney Shot", "Gouge", "Blind", "Sap", "Fear",
+    "Howl of Terror", "Death Coil", "Seduction", "Spell Lock", "Intimidating Shout", "Charge Stun",
+    "Intercept Stun", "Concussion Blow", "Disarm", "Bash", "Pounce", "Entangling Roots", "Hibernate",
+    "Cyclone", "Freezing Trap Effect", "Scatter Shot", "Wyvern Sting", "Intimidation", "Concussive Shot",
+    "Wing Clip", "Hamstring", "Frost Shock", "Repentance", "Stun", "Blackout", "Impact", "War Stomp",
+})
+PVP_DEFENSIVE_SPELLS = frozenset({
+    *(n for names in DEFENSIVES.values() for n in names),
+    "Divine Shield", "Divine Protection", "Blessing of Protection", "Blessing of Freedom", "Lay on Hands",
+    "Power Word: Shield", "Ice Block", "Ice Barrier", "Mana Shield", "Evasion", "Vanish", "Sprint",
+    "Shield Wall", "Last Stand", "Barkskin", "Deterrence", "Healthstone",
+    "Major Healing Potion", "Superior Healing Potion", "Greater Healing Potion",
+})
+PVP_NOISY_AURAS = frozenset({
+    "Shadow Weaving", "Inner Fire", "Plainsrunning", "Heating Up", "Enrage", "Gore Drinker",
+    "Shieldsworn", "Force of Will", "Master of Defense", "Flurry", "Vengeance", "Clearcasting",
+    "Redoubt", "Inspiration", "Ancestral Healing", "Spirit Tap", "Martyrdom",
+})
+
+
+def build_pvp_recap_from_events(
+    events: list[Event],
+    start: datetime,
+    end: datetime,
+    me: str,
+    me_name: str,
+) -> dict | None:
+    """Build a chronological player-vs-player back-and-forth exchange recap from raw combat-log events."""
+    if not events or not me:
+        return None
+    dur = max(0.1, _rel(end, start))
+    my_clean = clean_name(me_name) if me_name else "You"
+    feigned_ids = {id(events[i]) for i in feigns(events, {e.dst for e in events if e.dst.startswith("Player-")})}
+
+    # 1. Discover pets, hostile players, friendly players, classes, iLvl, and max HP
+    pet_owner: dict[str, str] = {}
+    foe_players: dict[str, str] = {}
+    ally_players: dict[str, str] = {}
+    inferred_cls: dict[str, str] = {}
+    unit_ilvl: dict[str, int] = {}
+    unit_max_hp: dict[str, int] = {}
+    hp_timeline: dict[str, list[tuple[float, int]]] = defaultdict(list)
+
+    for e in events:
+        t = _rel(e.ts, start)
+        if e.event == "SPELL_SUMMON" and e.src.startswith("Player-") and e.dst:
+            pet_owner[e.dst] = e.src
+        if e.info and e.info.owner_guid.startswith("Player-") and e.info.guid and e.info.guid != e.info.owner_guid:
+            pet_owner[e.info.guid] = e.info.owner_guid
+        if is_my_pet(e.src, e.src_flags):
+            pet_owner[e.src] = me
+        if is_my_pet(e.dst, e.dst_flags):
+            pet_owner[e.dst] = me
+
+        for g, nm, fl in ((e.src, e.src_name, e.src_flags), (e.dst, e.dst_name, e.dst_flags)):
+            if not g.startswith("Player-") or g == me:
+                continue
+            cname = clean_name(nm)
+            if bool(fl & 0x40):  # REACTION_HOSTILE
+                foe_players.setdefault(g, cname)
+            elif is_group(g, fl) or bool(fl & 0x10):
+                ally_players.setdefault(g, cname)
+
+        if e.src.startswith("Player-") and e.spell_name in _SPELL_TO_CLASS and e.src not in inferred_cls:
+            inferred_cls[e.src] = _SPELL_TO_CLASS[e.spell_name]
+
+        if e.info and e.info.guid.startswith("Player-"):
+            ug = e.info.guid
+            if e.info.level:
+                unit_ilvl[ug] = e.info.level
+            if e.info.max_hp:
+                unit_max_hp[ug] = max(unit_max_hp.get(ug, 0), e.info.max_hp)
+                hp_timeline[ug].append((t, round(e.info.hp_pct * 100)))
+
+    # Ensure any player initially seen friendly before hostility flag isn't in both dicts
+    for fg in foe_players:
+        ally_players.pop(fg, None)
+    if not foe_players:
+        return None
+
+    def owner_of(guid: str, flags: int = 0) -> str:
+        if guid == me or is_my_pet(guid, flags):
+            return me
+        return pet_owner.get(guid, guid)
+
+    def hp_near(guid: str, t: float) -> int | None:
+        pts = hp_timeline.get(guid)
+        if not pts:
+            return None
+        # Include SWING_DAMAGE_LANDED / immediate post-hit update within +25ms
+        cand = [pct for ts, pct in pts if ts <= t + 0.03]
+        return cand[-1] if cand else pts[0][1]
+
+    # 2. Aggregate per-combatant duel totals + chronological exchanges
+    stats: dict[str, dict] = {
+        g: {
+            "guid": g,
+            "name": my_clean if g == me else foe_players[g],
+            "cls": inferred_cls.get(g),
+            "ilvl": unit_ilvl.get(g),
+            "max_hp": unit_max_hp.get(g),
+            "damage_dealt": 0,
+            "damage_taken": 0,
+            "healing_done": 0,
+            "cc_landed": 0,
+            "interrupts": 0,
+            "dispels": 0,
+            "trinket_used": False,
+            "lowest_hp_pct": min((p for _, p in hp_timeline.get(g, [])), default=None),
+            "died": False,
+        }
+        for g in [me, *foe_players.keys()]
+    }
+    ally_stats: dict[str, dict] = {}
+
+    # Choose primary opponent (most direct damage traded with `me`)
+    pair_trade: Counter = Counter()
+    for e in events:
+        if e.event.endswith("_DAMAGE") and not e.event.endswith("_LANDED") and e.amount > 0:
+            so, do = owner_of(e.src, e.src_flags), owner_of(e.dst, e.dst_flags)
+            if so == me and do in foe_players:
+                pair_trade[do] += e.amount
+            elif so in foe_players and do == me:
+                pair_trade[so] += e.amount
+    primary_foe = pair_trade.most_common(1)[0][0] if pair_trade else next(iter(foe_players))
+
+    exchanges: list[dict] = []
+    cast_starts: dict[tuple[str, int | None], float] = {}
+    cc_on: dict[tuple[str, str], float] = {}
+    recently_removed_cc: dict[str, tuple[float, str, float]] = {}
+    recent_trinket: dict[str, tuple[float, str]] = {}
+    recent_defensive: dict[tuple[str, str], float] = {}
+    recent_fail: dict[str, float] = {}
+
+    # Lookahead index for CC broken by PvP Trinket on the exact same timestamp
+    trinket_times: dict[str, list[float]] = defaultdict(list)
+    direct_hit_times: set[tuple[str, str, int]] = set()
+    for e in events:
+        t = _rel(e.ts, start)
+        if e.event == "SPELL_CAST_SUCCESS" and e.spell_name in PVP_TRINKETS:
+            trinket_times[e.src].append(t)
+        if e.event in ("SPELL_DAMAGE", "RANGE_DAMAGE") and e.spell_name:
+            direct_hit_times.add((owner_of(e.src, e.src_flags), e.spell_name, round(t * 5)))
+
+    def actor_label(guid: str) -> tuple[str, str]:
+        if guid == me:
+            return "you", "You"
+        if guid in foe_players:
+            return "foe", foe_players[guid]
+        if guid in ally_players:
+            return "ally", ally_players[guid]
+        return "foe", "?"
+
+    def push_exchange(
+        t: float,
+        side: str,
+        actor: str,
+        target: str,
+        kind: str,
+        spell: str,
+        detail: str,
+        amount: int | None = None,
+        crit: bool = False,
+        foe_guid: str | None = None,
+    ):
+        if t < -0.5:
+            return
+        fg = foe_guid if (foe_guid and foe_guid in foe_players) else primary_foe
+        exchanges.append({
+            "t": round(max(0.0, t), 2),
+            "at": f"+{max(0.0, t):.1f}s",
+            "side": side,
+            "actor": actor,
+            "target": target,
+            "kind": kind,
+            "spell": spell,
+            "detail": detail,
+            "amount": amount,
+            "crit": bool(crit),
+            "your_hp": hp_near(me, t),
+            "foe_hp": hp_near(fg, t),
+        })
+
+    for e in events:
+        t = _rel(e.ts, start)
+        ev = e.event
+        if t < -0.2:
+            continue
+        so = owner_of(e.src, e.src_flags)
+        do = owner_of(e.dst, e.dst_flags)
+        sname = e.spell_name or ("Melee" if ev.startswith("SWING") else "Attack")
+        if e.src != so and so in stats:
+            sname = f"{sname} (pet)"
+
+        if ev == "SPELL_CAST_START" and so in stats:
+            cast_starts[(so, e.spell_id)] = t
+            continue
+
+        # Track ally contributions when hitting our opponents or healing us
+        if so in ally_players:
+            if ev.endswith("_DAMAGE") and not ev.endswith("_LANDED") and do in foe_players and e.amount > 0:
+                ast = ally_stats.setdefault(so, {"name": ally_players[so], "cls": inferred_cls.get(so), "damage": 0, "healing": 0, "cc": 0})
+                ast["damage"] += e.amount
+            elif ev.endswith("_HEAL") and do == me:
+                eff_h = max(0, e.amount - e.overheal)
+                if eff_h > 0:
+                    ast = ally_stats.setdefault(so, {"name": ally_players[so], "cls": inferred_cls.get(so), "damage": 0, "healing": 0, "cc": 0})
+                    ast["healing"] += eff_h
+                    push_exchange(t, "ally", ally_players[so], "You", "heal", sname, f"+{_fmt(eff_h)} heal", eff_h, e.crit)
+            elif ev == "SPELL_AURA_APPLIED" and e.aura_type == "DEBUFF" and e.spell_name in PVP_CC_SPELLS and do in foe_players:
+                ast = ally_stats.setdefault(so, {"name": ally_players[so], "cls": inferred_cls.get(so), "damage": 0, "healing": 0, "cc": 0})
+                ast["cc"] += 1
+                if do == primary_foe:
+                    push_exchange(t, "ally", ally_players[so], foe_players[do], "cc", sname, "Ally CC applied", foe_guid=do)
+            continue
+
+        # Only record play-by-play between `me` and `foe_players`
+        involves_me_or_foe = (so in stats) or (do in stats)
+        if not involves_me_or_foe:
+            continue
+
+        side, actor_nm = actor_label(so)
+        _, target_nm = actor_label(do) if do in stats or do in ally_players else ("foe", clean_name(e.dst_name) if e.dst_name else "")
+        foe_ref = so if so in foe_players else (do if do in foe_players else primary_foe)
+
+        # PvP Trinket / CC Break
+        if ev == "SPELL_CAST_SUCCESS" and e.spell_name in PVP_TRINKETS and so in stats:
+            stats[so]["trinket_used"] = True
+            broke = [(cc_sp, t - cc_t) for (u_g, cc_sp), cc_t in list(cc_on.items()) if u_g == so]
+            for cc_sp, _ in broke:
+                cc_on.pop((so, cc_sp), None)
+            if not broke and so in recently_removed_cc and abs(t - recently_removed_cc[so][0]) <= 0.15:
+                _, rem_sp, rem_dur = recently_removed_cc.pop(so)
+                broke = [(rem_sp, rem_dur)]
+            recent_trinket[so] = (t, broke[0][0] if broke else "")
+            if broke:
+                sp_b, dur_b = broke[0]
+                det = f"Broke {sp_b}" + (f" ({dur_b:.1f}s)" if dur_b >= 0.05 else "")
+            else:
+                det = "Cleared crowd control"
+            push_exchange(t, side, actor_nm, "", "trinket", e.spell_name, det, foe_guid=foe_ref)
+            continue
+
+        # Interrupts & Dispels
+        if ev.endswith("_INTERRUPT") and so in stats and do in stats:
+            stats[so]["interrupts"] += 1
+            push_exchange(t, side, actor_nm, target_nm, "interrupt", sname, "Interrupted cast", foe_guid=foe_ref)
+            continue
+
+        if ev.endswith(("_DISPEL", "_STOLEN")) and so in stats and (do in stats or do == so):
+            stats[so]["dispels"] += 1
+            push_exchange(t, side, actor_nm, target_nm, "dispel", sname, "Dispelled magic/debuff", foe_guid=foe_ref)
+            continue
+
+        # Defensives & Immunities
+        if ev in ("SPELL_CAST_SUCCESS", "SPELL_AURA_APPLIED") and e.spell_name in PVP_DEFENSIVE_SPELLS and so in stats:
+            target_unit = do if e.dst and e.dst != "0000000000000000" else so
+            if target_unit == so or (so == me and target_unit in ally_players):
+                last_def = recent_defensive.get((so, e.spell_name), -99.0)
+                if t - last_def > 0.5:
+                    recent_defensive[(so, e.spell_name)] = t
+                    push_exchange(t, side, actor_nm, "" if target_unit == so else target_nm, "defensive", e.spell_name, "Defensive cooldown", foe_guid=foe_ref)
+                continue
+
+        # Crowd Control Applied / Removed
+        if ev == "SPELL_AURA_APPLIED" and e.aura_type == "DEBUFF" and e.spell_name in PVP_CC_SPELLS and so in stats and do in stats and so != do:
+            stats[so]["cc_landed"] += 1
+            cc_on[(do, e.spell_name)] = t
+            push_exchange(t, side, actor_nm, target_nm, "cc", e.spell_name, "Crowd control applied", foe_guid=foe_ref)
+            continue
+
+        if ev == "SPELL_AURA_REMOVED" and e.spell_name in PVP_CC_SPELLS and do in stats:
+            t_app = cc_on.pop((do, e.spell_name), None)
+            dur_cc = (t - t_app) if t_app is not None else 0.0
+            # Skip if broken by PvP Trinket on the same timestamp
+            if any(abs(tt - t) <= 0.15 for tt in trinket_times.get(do, [])):
+                recently_removed_cc[do] = (t, e.spell_name, dur_cc)
+                if do in recent_trinket and abs(recent_trinket[do][0] - t) <= 0.15 and not recent_trinket[do][1]:
+                    for ex in reversed(exchanges):
+                        if ex["kind"] == "trinket" and abs(ex["t"] - t) <= 0.2:
+                            ex["detail"] = f"Broke {e.spell_name}" + (f" ({dur_cc:.1f}s)" if t_app is not None else "")
+                            break
+                continue
+            if t_app is not None and dur_cc >= 1.2:
+                victim_side, victim_nm = actor_label(do)
+                push_exchange(t, victim_side, victim_nm, "", "aura_end", e.spell_name, f"CC ended ({dur_cc:.1f}s)", foe_guid=foe_ref)
+            continue
+
+        # Channeled / DoT Application (e.g., Shadow Word: Pain, Mind Flay start)
+        if (
+            ev == "SPELL_AURA_APPLIED"
+            and e.aura_type == "DEBUFF"
+            and e.spell_name
+            and e.spell_name not in PVP_CC_SPELLS
+            and e.spell_name not in PVP_NOISY_AURAS
+            and so in stats
+            and do in stats
+            and so != do
+            and (so == me or do == me)
+        ):
+            if (so, e.spell_name, round(t * 5)) not in direct_hit_times:
+                label_det = "Channeled on target" if channel_duration(e.spell_id or 0) else "Applied DoT"
+                push_exchange(t, side, actor_nm, target_nm, "dot", e.spell_name, label_det, foe_guid=foe_ref)
+            continue
+
+        # Direct & Periodic Damage
+        if ev.endswith("_DAMAGE") and not ev.endswith("_LANDED") and so in stats and do in stats and so != do:
+            if so == me or do == me:
+                stats[so]["damage_dealt"] += e.amount
+                stats[do]["damage_taken"] += e.amount
+                began = cast_starts.pop((so, e.spell_id), None)
+                is_dot = ev == "SPELL_PERIODIC_DAMAGE"
+                parts = [f"{_fmt(e.amount)}{' CRIT' if e.crit else ''}"]
+                if is_dot:
+                    parts.append("tick")
+                elif began is not None and 0.2 <= (t - began) <= 8.0:
+                    parts.append(f"{t - began:.1f}s cast")
+                if e.absorbed > 0:
+                    parts.append(f"{_fmt(e.absorbed)} absorbed")
+                push_exchange(
+                    t,
+                    side,
+                    actor_nm,
+                    target_nm,
+                    "dot" if is_dot else "attack",
+                    sname,
+                    " · ".join(parts),
+                    amount=e.amount,
+                    crit=e.crit,
+                    foe_guid=foe_ref,
+                )
+            continue
+
+        # Misses / Dodges / Parries / Immunes / Full Absorbs
+        if ev.endswith("_MISSED") and so in stats and do in stats and so != do and (so == me or do == me):
+            mtype = (e.miss_type or "MISS").replace("_", " ").title()
+            det = f"{mtype} ({_fmt(e.missed_amount)})" if e.missed_amount else mtype
+            push_exchange(t, side, actor_nm, target_nm, "miss", sname, det, foe_guid=foe_ref)
+            continue
+
+        # Effective Healing
+        if ev.endswith("_HEAL") and so in stats and do in stats and (so == me or do == me or so == primary_foe):
+            eff_h = max(0, e.amount - e.overheal)
+            if eff_h > 0:
+                stats[so]["healing_done"] += eff_h
+                began = cast_starts.pop((so, e.spell_id), None)
+                cast_note = f" ({t - began:.1f}s cast)" if began is not None and 0.2 <= (t - began) <= 8.0 else ""
+                push_exchange(
+                    t,
+                    side,
+                    actor_nm,
+                    "self" if so == do else target_nm,
+                    "heal",
+                    sname,
+                    f"+{_fmt(eff_h)}{' CRIT' if e.crit else ''} heal{cast_note}",
+                    amount=eff_h,
+                    crit=e.crit,
+                    foe_guid=foe_ref,
+                )
+            continue
+
+        # Tactically Informative Failed Casts by `me` (skip routine GCD mashing)
+        if ev == "SPELL_CAST_FAILED" and so == me and e.spell_name:
+            reason = e.reason or ""
+            if reason and reason not in MASHING:
+                last_f = recent_fail.get(e.spell_name, -99.0)
+                if t - last_f >= 2.5:
+                    recent_fail[e.spell_name] = t
+                    push_exchange(t, "you", "You", "", "fail", e.spell_name, f"Blocked: {reason}", foe_guid=primary_foe)
+            continue
+
+        # Deaths
+        if ev == "UNIT_DIED" and e.dst in stats and id(e) not in feigned_ids:
+            stats[e.dst]["died"] = True
+            victim_side, victim_nm = actor_label(e.dst)
+            push_exchange(t, victim_side, victim_nm, "", "death", "Death", "Defeated", foe_guid=foe_ref)
+
+    you_st = stats[me]
+    opponents_list = sorted(
+        (stats[g] for g in foe_players),
+        key=lambda x: -(x["damage_dealt"] + x["damage_taken"]),
+    )
+    main_foe = opponents_list[0]
+    allies_list = sorted(ally_stats.values(), key=lambda x: -(x["damage"] + x["healing"]))
+
+    if you_st["died"]:
+        outcome_label = f"Defeated by {main_foe['name']} in {dur:.0f}s"
+    elif all(o["died"] for o in opponents_list):
+        outcome_label = f"Defeated {main_foe['name']} in {dur:.0f}s"
+    else:
+        low_txt = f" (dropped to {you_st['lowest_hp_pct']}% HP)" if you_st["lowest_hp_pct"] is not None else ""
+        outcome_label = f"Disengaged after {dur:.0f}s{low_txt}"
+
+    # Build concise tactical summary sentence
+    lead_ex = exchanges[0] if exchanges else None
+    opener_bit = (
+        f"{lead_ex['actor']} opened with {lead_ex['spell']}"
+        if lead_ex
+        else f"Skirmish vs {main_foe['name']}"
+    )
+    trinket_bit = f", {main_foe['name']} used PvP Trinket" if main_foe["trinket_used"] else ""
+    cc_bits = []
+    if you_st["cc_landed"]:
+        cc_bits.append(f"you landed {you_st['cc_landed']} CC")
+    if main_foe["cc_landed"]:
+        cc_bits.append(f"{main_foe['name']} landed {main_foe['cc_landed']} CC")
+    cc_clause = f" ({'; '.join(cc_bits)})" if cc_bits else ""
+    narrative = (
+        f"{opener_bit}{trinket_bit}{cc_clause}. "
+        f"You dealt {_fmt(you_st['damage_dealt'])} and took {_fmt(you_st['damage_taken'])} over {dur:.0f}s."
+    )
+
+    return {
+        "outcome_label": outcome_label,
+        "narrative": narrative,
+        "you": you_st,
+        "opponents": opponents_list,
+        "allies": allies_list,
+        "exchanges": exchanges[:120],
+    }
 
 
 def _rel(ts: datetime, start: datetime) -> float:
@@ -510,7 +940,12 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
         possible = int((limit - ready0) // cd) + 1 if ready0 <= limit else 0
         if can is not None:               # only the casts that fit in its chances
             possible = max(len(uses), min(possible, sum(math.ceil((b - a) / cd) for a, b in can)))
-        held = cd >= HELD and kind != "Boss"
+        is_aoe_mana_sink = name in AOE_MANA_SINKS and (
+            len(f.foes) < 3
+            or (f.start_power is not None and f.start_power < 0.65)
+            or (power and min(pw for _, pw in power) < 0.60)
+        )
+        held = (cd >= HELD and kind != "Boss") or pvp or is_aoe_mana_sink
         lost = 0.0 if held else free / cd * per_cast
         cd_lost += lost
         missed = max(0, possible - len(uses))
@@ -749,7 +1184,11 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
         improve.append((0.05, f"Ended on {power[-1][1]:.0%} power"))
     improve.sort(key=lambda v: -v[0])
 
-    if i_died:
+    pvp_recap = build_pvp_recap_from_events(f.events, start, end, me, me_name) if pvp else None
+
+    if pvp_recap:
+        verdict = pvp_recap["narrative"]
+    elif i_died:
         last = taken[-1] if taken else None
         verdict = f"Killed by {last[3]}: {last[2]} for {_fmt(last[1])}." if last else "You died."
     elif healing_role and good:
@@ -761,7 +1200,7 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
     else:
         verdict = ("Clean fight: " if efficiency >= CLEAN else "") + f"{efficiency:.0%} of the damage that was possible."
 
-    return {
+    out_summary = {
         "id": f"{start:%Y%m%d%H%M%S%f}",           # the start: a combat that carries on keeps it
         "start": start.isoformat(), "end": end.isoformat(), "duration": dur,
         "me": me, "me_name": clean_name(me_name) if me_name else "",
@@ -798,6 +1237,9 @@ def summarize(f: FightData, me: str, me_name: str, book: dict[str, dict], histor
         # chances are counted from "foes"
         "chances": {n: c for n, (_, c) in chances.items() if c is not None and "types" not in usable.RULES[n]},
     }
+    if pvp_recap is not None:
+        out_summary["pvp_recap"] = pvp_recap
+    return out_summary
 
 
 def learn_cooldowns(f: FightData, me: str, book: dict[str, dict]) -> bool:

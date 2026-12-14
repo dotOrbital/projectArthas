@@ -32,8 +32,11 @@ from ..model.deaths import Death, Wipe
 from ..model.pulls import Pull
 from ..model.roster import Player
 from ..model.run import AUTO_REPEAT
-from ..scoring.healer import RESPONSE_CAP, Dip
-from ..scoring.metrics import GCD, SPAM_COUNT, SPAM_WINDOW, busy_intervals, moving_intervals
+from ..model.combat import GCD, IDLE_GAP, SPAM_COUNT, SPAM_WINDOW, busy_intervals, gaps, moving_intervals
+from typing import Any
+
+RESPONSE_CAP = 6.0
+Dip = Any
 from . import assets, theme
 from .kit import Drawer, adv, box, elide, font, line, text_at
 from .theme import tok
@@ -114,13 +117,15 @@ class Data:
 
 def build_data(a: Analysis) -> Data:
     rd = a.data
-    D = Data(role=a.role, duration=max(1.0, rd.duration), pulls=a.pulls, dips=a.healer.dips,
+    D = Data(role=a.role, duration=max(1.0, rd.duration), pulls=a.pulls, dips=[],
              deaths=a.deaths, wipes=a.wipes, roster=a.roster, player_casts=a.casts)
     D.players = sorted(a.roster.values(), key=lambda p: (ROLE_ORDER.get(p.role or "DPS", 3), not p.is_me, p.name))
     D.busy, _ = busy_intervals(rd.lines)
-    D.idle = a.metrics.idle_gaps     # the Activity score's own gaps (swinging, or waiting on rage or energy, isn't
-                                     # idle), so the lane, the Timeline tab and the scorecard agree
-    D.fight_idle = [fr.metrics.idle_gaps for fr in a.fights]     # a fight's Debrief card counts these
+    if not D.busy and rd.player_guid and rd.player_guid in a.casts:
+        from ..model.combat import union
+        D.busy = union([(c.t, c.t + GCD) for c in a.casts[rd.player_guid]])
+    D.idle = gaps(D.busy, [(f.start, f.end) for f in rd.fights], IDLE_GAP)
+    D.fight_idle = [gaps(D.busy, [(f.start, f.end)], IDLE_GAP) for f in rd.fights]
     D.moving = moving_intervals(rd.lines, rd.segment_spans)
     for e in rd.events:
         if e.spell_id and e.spell_name:
@@ -307,7 +312,7 @@ class Timeline(QWidget):
         each lane under a 1px rule"""
         L: list[Lane] = [Lane("pulls", "Pulls", ROW), Lane("deaths", "Deaths", ROW)]
         role = self.D.role if self.D else "healer"
-        L.append(Lane("response", "Response", ROW) if role == "healer" else Lane("activity", "Activity", ACT_ROW))
+        L.append(Lane("response", "Response", ROW) if (role == "healer" and self.D and self.D.dips) else Lane("activity", "Activity", ACT_ROW))
         players = self.D.players if self.D else []
         me = next((p for p in players if p.is_me), None)
         tank = next((p for p in players if p.role == "TANK" and not p.is_me), None)
@@ -324,7 +329,8 @@ class Timeline(QWidget):
             L.append(Lane("group", "", GROUP_ROW))
             for p in others if self.group.open else []:
                 L.append(Lane("spells", p.name, SPELL_ROW, p.guid, ink="tx"))
-                L.append(Lane("health", (p.role or "").lower(), HEALTH_ROW, p.guid))
+                r_lbl = {"TANK": "Tank", "HEALER": "Healer", "DPS": "DPS"}.get((p.role or "").upper(), "")
+                L.append(Lane("health", r_lbl, HEALTH_ROW, p.guid))
         y = AXIS_H
         for ln in L:
             ln.top = y + 1
@@ -454,7 +460,7 @@ class Timeline(QWidget):
                 if hits:
                     big = max(hits, key=lambda h: h[1])
                     cause = f" by {big[2]} ({big[3]})"
-                rows.append(f"<tr><td></td><td colspan=3 style='color:{theme.readable(theme.FAIL).name()}'>dropped {frm:.0%} -> {to:.0%} at "
+                rows.append(f"<tr><td></td><td colspan=3 style='color:{theme.readable(theme.FAIL).name()}'>dropped from {frm:.0%} to {to:.0%} at "
                             f"{_fmt(t0)}{_esc(cause)}</td></tr>")
                 for who, c, delay in _reactions(D, p, t0):
                     own = who.guid == g
@@ -747,7 +753,8 @@ class Timeline(QWidget):
         for pl in self._others():
             p.fillRect(QRectF(x, base - 8, 8, 8), tok("tx2"))
             x += 15 + text_at(p, font(13), tok("tx"), x + 15, base, pl.name)
-            x += 26 + text_at(p, font(12), tok("mu"), x + 4, base, (pl.role or "").lower())
+            r_lbl = {"TANK": "Tank", "HEALER": "Healer", "DPS": "DPS"}.get((pl.role or "").upper(), "")
+            x += 26 + text_at(p, font(12), tok("mu"), x + 4, base, r_lbl)
 
     # _hover calls _tip_<key> for the lane under the pointer; the group row has no detail of its own
     def _tip_group(self, lane, t, tol):

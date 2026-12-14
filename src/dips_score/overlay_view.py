@@ -61,16 +61,24 @@ def build_card(d: dict) -> CardView:
     died = d.get("result") == "you died"
     boss = d.get("kind") == "Boss"
     tag = ("Boss kill" if d.get("result") == "killed" else "Boss") if boss else "PvP" if d.get("kind") == "PvP" else ""
-    big, unit, caption = _hero(d, eff)
+    pvp_recap = d.get("pvp_recap")
+    if pvp_recap:
+        res = d.get("result") or ""
+        big = "LOST" if res == "you died" else ("WON" if res == "killed" else "PVP")
+        unit = None
+        caption = pvp_recap.get("outcome_label") or "PvP Exchange"
+    else:
+        big, unit, caption = _hero(d, eff)
     v = CardView(
         name=_name(d), at=f"{datetime.fromisoformat(d['start']):%H:%M}" if d.get("start") else "",
         length=f"{d['duration']:.0f} s" if d["duration"] < 120 else fmt_time(d["duration"]),
-        kind=tag, efficiency=eff, clean=eff is not None and eff >= CLEAN and not died,
+        kind=tag, efficiency=None if pvp_recap else eff,
+        clean=(res == "killed") if pvp_recap else (eff is not None and eff >= CLEAN and not died),
         verdict=d.get("verdict") or "", gap=None, boss=boss, big=big + (unit or ""), caption=caption, died=died,
         updated=bool(d.get("updated")))
     if died:
         v.gap = _death(d)
-    elif not v.clean and (losses := _losses(d)[0]):
+    elif not pvp_recap and not v.clean and (losses := _losses(d)[0]):
         label, detail, lost, _ = losses[0]
         v.gap = (label, " · ".join(s for s in (detail, f"≈ {_n(lost)} damage") if s))
     hp = (d.get("resource") or {}).get("start_hp")

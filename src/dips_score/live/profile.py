@@ -67,9 +67,9 @@ from collections import Counter
 from datetime import datetime, timedelta
 from statistics import median
 
-from ..scoring import usable
-from ..scoring.classes import talent_role
-from ..scoring.score import RULES, grade
+from ..model import usable
+from ..model.classes import talent_role
+from ..scoring.grader import SCHEMA_VERSION as RULES, grade_for_score as grade
 from . import days, helping, titles, traits
 from .habits import _damage_fights, char_block, cooldown_losses, idle_spells
 from .sheet import sheet

@@ -1,4 +1,4 @@
-"""projectArthas: scores a WoW dungeon run from the projectArthas addon's input log and the combat log."""
+"""projectArthas: evaluates WoW dungeon and raid runs from WoWCombatLog.txt."""
 import sys
 import tomllib
 from pathlib import Path

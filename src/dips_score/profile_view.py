@@ -16,8 +16,8 @@ from .fight_view import CLEAN
 from .habits_view import MINUS, _meta, _plural
 from .live.profile_history import MIN_FIGHTS
 from .live.traits import BY_KEY, TIERS, needs, shown, written
-from .scoring import usable
-from .scoring.score import RULES
+from .model import usable
+from .scoring.grader import SCHEMA_VERSION as RULES
 from .debrief import combat_span
 from .sheet_view import SheetView, build_sheet
 from .time_view import TimeBar, build_time
@@ -277,9 +277,6 @@ def _plate(now: dict, before: dict | None) -> Plate | None:
         return Plate("You click instead of pressing keys", f"{_pct(h['click_share'])}% clicks",
                      f"{h['by_click']:,} of {h['by_key'] + h['by_click']:,} presses, in {runs}",
                      "Bind the spells you click most to keys.")
-    if _badly(now, before, "refused_share", PLATE_REFUSED, ("casts", "failed")):
-        return Plate("The game turns down your presses", f"{_pct(h['refused_share'])}% refused",
-                     f"{h['failed']:,} of {h['casts'] + h['failed']:,} casts tried, in {runs}")
     if now.get("main_role") == "healer" and cast:
         return Plate("Your healing lands", f"{_pct(o['overheal'] / cast)}% overheal",
                      f"{o['overheal']:,} of {cast:,} healing, in {_count(o['fights'], 'healing fight')}", tab=WELL)
@@ -299,17 +296,75 @@ def _badly(now: dict, before: dict | None, key: str, limit: float, of: tuple[str
     return a is not None and (b is None or int(_pct(a)) > int(_pct(b)))
 
 
+def _line_input_stats(rd) -> dict:
+    from .model.combat import busy_intervals, clip, moving_intervals, total
+    lines = getattr(rd, "lines", None) or []
+    fights = [(f.start, f.end) for f in (getattr(rd, "fights", None) or [])]
+    if not lines or not fights:
+        return {
+            "presses": 0,
+            "by_key": 0,
+            "by_click": 0,
+            "failed": 0,
+            "casts": 0,
+            "moving_time": 0.0,
+            "move_interrupts": 0,
+            "wasted_cast_time": 0.0,
+        }
+    presses = by_key = by_click = failed = casts = move_int = 0
+    last_move = -99.0
+    for ln in lines:
+        if not any(a <= ln.t <= b for a, b in fights):
+            continue
+        c = ln.code
+        if c == "M" and ln.f(0) == "1":
+            last_move = ln.t
+        elif c == "A":
+            presses += 1
+            if ln.f(2) == "1":
+                by_click += 1
+            else:
+                by_key += 1
+        elif c == "CK":
+            casts += 1
+        elif c == "CF":
+            failed += 1
+        elif c == "CI" and 0 <= ln.t - last_move <= 0.6:
+            move_int += 1
+    _, wasted = busy_intervals(lines)
+    spans = getattr(rd, "segment_spans", None) or [(0.0, getattr(rd, "duration", 0.0))]
+    mv = moving_intervals(lines, spans)
+    return {
+        "presses": presses,
+        "by_key": by_key,
+        "by_click": by_click,
+        "failed": failed,
+        "casts": casts,
+        "moving_time": total(clip(mv, fights)),
+        "move_interrupts": move_int,
+        "wasted_cast_time": total(clip(wasted, fights)),
+    }
+
+
 def run_row(a) -> dict:
-    """what live.profile needs of a recorded run, from its analysis: the dungeon page's score for it (None: not
-    compared), the role it was scored as (None: nothing to tell it from), its presses and its casts"""
-    run, m, visit = a.data.run, a.metrics, visits([(a.data.run, a)])[0]
-    known = visit.score is not None and a.me and a.me.role
-    return {"me": a.data.player_guid, "parts": list(run.parts) or [run.id], "name": run.player_name,
-            "start": run.start_time, "role": {"dps": "damage"}.get(a.role, a.role) if known else None,
-            "score": visit.score, "grade": visit.grade, "rules": RULES,
-            "in_combat": (lambda s: s and s[0] / s[1])(combat_span(a)), "kind": getattr(run, "kind", None), "presses": m.presses, "by_key": m.by_key, "by_click": m.by_click,
-            "failed": m.failed, "casts": m.casts, "combat_time": m.combat_time, "moving_time": m.moving_time,
-            "move_interrupts": m.move_interrupts, "wasted_cast_time": m.wasted_cast_time}
+    """Summarize a recorded run for live.profile (grade, role, combat share, and addon input counters when present)."""
+    run, visit = a.data.run, visits([(a.data.run, a)])[0]
+    known = visit.score is not None and bool((a.me and a.me.role) or (a.data.player_guid and a.bundle is not None))
+    inp = _line_input_stats(a.data)
+    return {
+        "me": a.data.player_guid,
+        "parts": list(run.parts) or [run.id],
+        "name": run.player_name,
+        "start": run.start_time,
+        "role": {"dps": "damage"}.get(a.role, a.role) if known else None,
+        "score": visit.score,
+        "grade": visit.grade,
+        "rules": RULES,
+        "in_combat": (lambda s: s and s[0] / s[1])(combat_span(a)),
+        "kind": getattr(run, "kind", None),
+        "combat_time": a.combat_time,
+        **inp,
+    }
 
 
 def combat_shares(rows: dict[str, dict | None], me: str | None, start, kind: str | None = None) -> list[float]:

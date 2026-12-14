@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from .debrief import fmt_time
-from .scoring.pacing import LEAD, resource_at
+from .model.combat import LEAD, resource_at
 
 BREAK_S = 300       # a gap this long between pulls is a break
 QUICK_S = 30        # pulls closer than this follow each other with no time to rest
@@ -161,7 +161,7 @@ def _verdict(v: PullsView, slide: list[PullRow], deaths: int) -> str:
     d, f = None, v.fix
     if f and f.you_died:
         where = "where you first died" if deaths > 1 else "where you died"
-        d = (f"the {f.at} pull — {count(f.extra_packs)} pack{_s(f.extra_packs)} joined mid-fight — is {where}"
+        d = (f"the {f.at} pull ({count(f.extra_packs)} pack{_s(f.extra_packs)} joined mid-fight) is {where}"
              if f.extra_packs else f"the {f.at} pull is {where}")
     if s and d:
         out.append(f"{s}, and {d}.")

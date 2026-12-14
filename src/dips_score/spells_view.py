@@ -4,10 +4,9 @@ for a healer, else by the damage)."""
 from dataclasses import dataclass, field
 
 from .model.casts import SpellRow, spell_table
-from .scoring.cooldowns import CooldownRow
-from .scoring.metrics import count_hit, hit_table
+from .model.combat import count_hit, hit_table
+from .model.usable import across
 from .sources.combatlog import is_enemy
-from .scoring.usable import across
 
 REFUSED = 0.25      # refused on more than this share of presses: worth a look
 SUMS = ("casts", "failed", "damage", "healing", "overheal", "hits", "crits")
@@ -161,10 +160,8 @@ def spells_view(rows: list[SpellRow], combat_s: float, cooldowns=None, who: str 
     v.healing_rows = sorted((r for r in abilities if r.healing), key=lambda r: r.healing, reverse=True)
     v.buff_rows = sorted((r for r in abilities if r.casts and not (r.damage or r.healing)), key=lambda r: r.casts,
                          reverse=True)
-    # refusals only among the damage abilities, the table they're shown in (a heal's or a lone press's aren't)
-    refused = sorted((r for r in v.damage_rows if r.refused_share is not None and r.refused_share > REFUSED),
-                     key=lambda r: r.refused, reverse=True)
-    known = cooldowns if who is None and cooldowns else []       # only yours are measured
+    # Refused presses are informational only (multi-spell macros normally trigger them and are never penalized).
+    known = cooldowns if who is None and cooldowns else []
     cds = sorted((c for c in known if c.lost >= 1), key=lambda c: c.lost, reverse=True)
     fix = cds[0] if cds else None
     if fix:
@@ -172,12 +169,10 @@ def spells_view(rows: list[SpellRow], combat_s: float, cooldowns=None, who: str 
         v.fix = (f"{fix.name} sat ready {fix.free:.0f} s{chances}", f"~{fix.lost:,.0f} damage", _casts(fix.missed))
         if where and fix.name in where:
             v.show = (*where[fix.name], fix.name)
-    v.next_rows = [(f"{r.name} refused on {r.refused} of {r.casts + r.refused} presses",
-                    f"{r.refused_share:.0%} refused") for r in refused]
-    v.next_rows += [(f"{c.name} sat ready {c.free:.0f} s{across(getattr(c, 'chances', None))}",
-                     f"~{c.lost:,.0f} damage") for c in cds[1:2]]
-    v.refused_most = refused[0].name if refused else None
-    v.verdict = _verdict(v, refused[0] if refused else None, fix, "your" if who is None else f"{who}'s")
+    v.next_rows = [(f"{c.name} sat ready {c.free:.0f} s{across(getattr(c, 'chances', None))}",
+                    f"~{c.lost:,.0f} damage") for c in cds[1:2]]
+    v.refused_most = None
+    v.verdict = _verdict(v, None, fix, "your" if who is None else f"{who}'s")
     return v
 
 
@@ -199,33 +194,15 @@ def _verdict(v: SpellsView, refused: AbilityRow | None, fix, whose: str) -> str:
     return " ".join(out)
 
 
-def _cooldowns(fights) -> tuple[list[CooldownRow], dict[str, tuple[float, float]]]:
-    """the fights' cooldown rows summed by name, and the fight each cost most in, as a timeline window"""
-    rows, worst = {}, {}
-    for fr in fights:
-        for r in fr.cooldowns.rows if fr.cooldowns else []:
-            x = rows.setdefault(r.name, CooldownRow(r.name, 0.0, 0.0, 0.0))
-            x.free, x.missed, x.lost = x.free + r.free, x.missed + r.missed, x.lost + r.lost
-            if getattr(r, "chances", None) is not None:      # rows saved before chances have none
-                x.chances = (x.chances or 0) + r.chances
-            if r.lost > worst.get(r.name, (-1.0, None))[0]:
-                worst[r.name] = (r.lost, (fr.fight.start - 3, fr.fight.end + 3))
-    return list(rows.values()), {n: w for n, (_, w) in worst.items()}
-
-
 def build_spells(a, guid: str, scope: str = "all") -> SpellsView:
     """guid's spells in the analysis a, over scope: "all" (the whole run), "boss" or "trash" fights"""
     def kept(f) -> bool:
         return scope == "all" or (f.boss is not None) == (scope == "boss")
     windows = None if scope == "all" else [(f.start - 2, f.end + 2) for f in a.data.fights if kept(f)]
     rows = spell_table(a.data, guid, windows, a.pets.get(guid))
-    combat = sum(b - c for c, b in windows) if windows else a.metrics.combat_time or 0.0
+    combat = sum(b - c for c, b in windows) if windows else getattr(a, "combat_time", 0.0) or 0.0
     me = guid == a.data.player_guid
-    cds, where = _cooldowns(fr for fr in a.fights if kept(fr.fight)) if me and a.cooldowns else (None, None)
-    role = a.role if me else (a.roster[guid].role or "dps").lower()     # as the Debrief and Group score them
-    m = a.metrics
-    auto = None
-    if getattr(m, "melee", None) is not None:      # an analysis cached before hit tables: no line, as before
-        speeds = (m.swing_speed, m.shot_speed) if me else (None, None)     # only yours are measured
-        auto = auto_tables(a.data, guid, windows, *speeds)
+    cds, where = None, None
+    role = a.role if me else (a.roster[guid].role or "dps").lower()
+    auto = auto_tables(a.data, guid, windows, None, None) if getattr(a.data, "has_combat_log", False) else None
     return spells_view(rows, combat, cds, None if me else a.roster[guid].name, where, role, auto)

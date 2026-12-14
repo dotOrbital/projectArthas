@@ -203,6 +203,25 @@ TOKENS = {
 }
 
 MEASURE_INK = {
+    # v1.3.0 DPS pillars
+    "Damage output & boss execution": "m-dmg",
+    "Threat discipline & pull control": "m-cd",
+    "Interrupts, stops & utility": "m-cast",
+    "Mechanics & positioning": "m-pace",
+    "Self-preservation & survival": "m-surv",
+    # v1.3.0 Healer pillars
+    "Triage & life saving": "m-surv",
+    "Mana, spell ranks & pacing": "m-dmg",
+    "Pull strategy, threat & cooldowns": "m-cd",
+    "Dispels, utility & filler": "m-cast",
+    "Self-care & positioning": "m-pace",
+    # v1.3.0 Tank pillars
+    "Threat control & pull anchor": "m-dmg",
+    "Mitigation, debuffs & stability": "m-surv",
+    "Interrupts, stops & positioning": "m-cast",
+    "Pace & healer mana awareness": "m-pace",
+    "Tank damage & armor sunders": "m-upk",
+    # Non-dungeon / live fight-card tokens
     "Damage": "m-dmg",
     "Cooldowns": "m-cd",
     "Rotation": "m-rot",
@@ -211,16 +230,6 @@ MEASURE_INK = {
     "Upkeep": "m-upk",
     "Casting": "m-cast",
     "Activity": "m-act",
-    "Group health": "m-surv",
-    "Response": "m-cd",
-    "Efficiency": "m-dmg",
-    "Holding mobs": "m-dmg",
-    "Pickups": "m-cd",
-    "Interrupts": "m-cast",
-    "Movement": "m-pace",
-    "Input": "m-act",
-    "Resource": "m-upk",
-    "Positioning": "m-act",
 }
 
 

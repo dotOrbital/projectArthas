@@ -11,10 +11,15 @@ from pathlib import Path
 
 @functools.cache
 def stamp() -> float:
-    """what the code is (the exe's, or the newest source file's, last write): newer code never reads older results"""
+    """Newest write time across Python and bundled JS grader sources so stale caches never load."""
     if getattr(sys, "frozen", False):
         return os.path.getmtime(sys.executable)
-    return max(p.stat().st_mtime for p in Path(__file__).parent.rglob("*.py"))
+    here = Path(__file__).parent
+    mtimes = [p.stat().st_mtime for p in here.rglob("*.py")]
+    pkg = here.parents[1] / "packages" / "wow-dungeon-grader"
+    if pkg.is_dir():
+        mtimes.extend(p.stat().st_mtime for p in pkg.rglob("*.mjs"))
+    return max(mtimes)
 
 
 def write_file(path: Path, text: str):

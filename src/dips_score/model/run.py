@@ -114,9 +114,13 @@ def _find_player(events: list[Event], name: str, run: Run | None = None) -> str 
                     g, n = ln.f(0), ln.f(1)
                     if g.startswith("Player-") and (n == name or n.startswith(name + " ") or n.startswith(name + "-")):
                         return g
-    counts = Counter(e.src for e in events
-                     if e.src.startswith("Player-") and (e.src_name == name or e.src_name.startswith(name + "-")))
-    return counts.most_common(1)[0][0] if counts else None
+    if name:
+        counts = Counter(e.src for e in events
+                         if e.src.startswith("Player-") and (e.src_name == name or e.src_name.startswith(name + "-")))
+        if counts:
+            return counts.most_common(1)[0][0]
+    mine = Counter(e.src for e in events if e.src.startswith("Player-") and (e.src_flags & 0x511) == 0x511)
+    return mine.most_common(1)[0][0] if mine else None
 
 
 def _fights(lines: list[TLine], spans: list[tuple[float, float]], events: list[Event], rd: RunData) -> list[Fight]:
@@ -153,6 +157,34 @@ def _fights(lines: list[TLine], spans: list[tuple[float, float]], events: list[E
                 if ln.f(0) == "0":
                     f.killed = ln.f(2) == "1"
                 break
+    if not fights and events:
+        # Combat-log-only run: build fights from hostile combat intervals (6 s gap) and ENCOUNTER_* events
+        f_start = f_last = None
+        for e in events:
+            if combatlog.is_enemy(e.src, e.src_flags) or combatlog.is_enemy(e.dst, e.dst_flags):
+                t = rd.rel(e.ts)
+                if f_start is None:
+                    f_start = f_last = t
+                elif t - f_last > 6.0:
+                    if f_last > f_start:
+                        fights.append(Fight(f_start, f_last))
+                    f_start = f_last = t
+                else:
+                    f_last = t
+        if f_start is not None and f_last is not None and f_last > f_start:
+            fights.append(Fight(f_start, f_last))
+        for e in events:
+            if e.event in ("ENCOUNTER_START", "ENCOUNTER_END") and e.raw and len(e.raw) > 1:
+                t = rd.rel(e.ts)
+                eid = combatlog._int(e.raw[0])
+                bname = e.raw[1].strip('"')
+                for f in fights:
+                    if f.start - 5 <= t <= f.end + 5:
+                        f.encounter_id = eid
+                        f.boss = bname
+                        if e.event == "ENCOUNTER_END" and len(e.raw) > 4:
+                            f.killed = e.raw[4] == "1"
+                        break
     return fights
 
 
@@ -167,13 +199,15 @@ def build(run: Run, log_files: list[Path]) -> RunData:
     # rough window first (before the cast-matching correction) to know what to read from the log
     walls = [(c.wall(s.lines[0].t), c.wall(s.lines[-1].t)) for c, s in zip(clocks, run.segments) if s.lines]
     if not walls:
-        start = end = datetime.fromtimestamp(run.started)
+        start = datetime.fromtimestamp(run.started)
+        end = datetime.fromtimestamp(run.ended) if run.ended and run.ended > run.started else start
     else:
         start, end = min(w[0] for w in walls), max(w[1] for w in walls)
 
     events: list[Event] = []
     used: list[Path] = []
-    for p in log_files:
+    candidate_logs = [run.log_path] if getattr(run, "log_path", None) and run.log_path.is_file() else log_files
+    for p in candidate_logs:
         span = combatlog.log_span(p)
         if not span or span[1] < start - timedelta(seconds=10) or span[0] > end + timedelta(seconds=10):
             continue
@@ -201,6 +235,8 @@ def build(run: Run, log_files: list[Path]) -> RunData:
         spans.append((rd.rel(c.wall(s.lines[0].t)), rd.rel(c.wall(s.lines[-1].t))))
         for ln in s.lines:
             lines.append(TLine(rd.rel(c.wall(ln.t)), ln.code, ln.fields, i))
+    if not spans and end > start:
+        spans.append((0.0, (end - start).total_seconds()))
     lines.sort(key=lambda x: x.t)
     rd.lines = lines
     rd.segment_spans = spans

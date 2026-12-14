@@ -1,0 +1,276 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   projectArthas — "The Prince & The Crown" Locked Hybrid Token System
+   Slice 4A (Field Notebook Parchment Day + Midnight Inkwell Dark)
+   Slice 4B (Fraunces Variable + Nunito Sans Variable + Caveat + JetBrains Mono)
+   ========================================================================== */
+
+:root,
+html[data-mode="day"] {
+  --bg: #F6EFE2;
+  --surface: #FFFDF8;
+  --surface-2: #EFE6D5;
+  --rail: #3B281E;
+  --rail-on: #4F372A;
+  --rail-tx: #FAF3E6;
+  --rail-mu: #D5C2AE;
+  --tx: #231B15;
+  --tx2: #4D3F34;
+  --mu: #6E5E4F;
+  --border: #D9CCB6;
+  --lip: #C7B69B;
+  --track: #E8DEC9;
+  --gold: #B8811A;
+  --gold-bright: #D49B2A;
+  --gold-dark: #8C5E0C;
+  --gold-bg: #FBF1D9;
+  --frost: #1A709E;
+  --frost-bright: #38BDF8;
+  --frost-bg: #E7F4FB;
+  --emerald: #236B42;
+  --forest: #236B42;
+  --coral: #B8441F;
+  --amber: #C97A10;
+  --danger: #B32B2B;
+  --crimson: #B32B2B;
+  --ln: #D9CCB6;
+  --gold-deep: #8C5E0C;
+  --quest-bg: #235B3D;
+  --quest-border: #19452D;
+  --quest-tx: #FAF5E8;
+  --quest-mu: #D1E7D8;
+  --quest-ac: #F7D47A;
+  --btn-bg: #F5E6C4;
+  --btn-lip: #C9B282;
+  --btn-tx: #231B15;
+  --sticky-bg: #FEF5C4;
+  --sticky-border: #E8D580;
+  --sticky-tx: #2C2113;
+  --shadow: 0 10px 24px rgba(59, 40, 30, 0.09);
+
+  --font-display: 'Fraunces Variable', Georgia, serif;
+  --font-body: 'Nunito Sans Variable', system-ui, sans-serif;
+  --font-hand: 'Caveat Variable', cursive;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+html[data-mode="night"] {
+  --bg: #171514;
+  --surface: #211E1C;
+  --surface-2: #2C2724;
+  --rail: #120F0E;
+  --rail-on: #28221F;
+  --rail-tx: #F5EDE0;
+  --rail-mu: #B6A796;
+  --tx: #F5EDE0;
+  --tx2: #D8CABA;
+  --mu: #A59687;
+  --border: #3E3630;
+  --lip: #0D0B0A;
+  --track: #141210;
+  --gold: #E6B44C;
+  --gold-bright: #F4C967;
+  --gold-dark: #A6791E;
+  --gold-bg: #332917;
+  --frost: #38BDF8;
+  --frost-bright: #7DD3FC;
+  --frost-bg: #152B3B;
+  --emerald: #3CC97D;
+  --forest: #3CC97D;
+  --coral: #F07343;
+  --amber: #F59E0B;
+  --danger: #EF5B5B;
+  --crimson: #EF5B5B;
+  --ln: #3E3630;
+  --gold-deep: #F4C967;
+  --quest-bg: #1E4632;
+  --quest-border: #357554;
+  --quest-tx: #F7F2E8;
+  --quest-mu: #C6E3D2;
+  --quest-ac: #F7D47A;
+  --btn-bg: #E6B44C;
+  --btn-lip: #9F741D;
+  --btn-tx: #1A140C;
+  --sticky-bg: #37301C;
+  --sticky-border: #6B5C2E;
+  --sticky-tx: #FAF0CE;
+  --shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+}
+
+/* Browser surface craft: selection, focus ring, scrollbars, tabular numerals */
+::selection {
+  background: var(--gold-bg);
+  color: var(--tx);
+}
+
+*:focus-visible {
+  outline: 2.5px solid var(--frost-bright);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 99px;
+  border: 2px solid var(--bg);
+}
+
+body {
+  font-family: var(--font-body);
+  background: var(--bg);
+  color: var(--tx);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  margin: 0;
+  transition: background 0.24s ease, color 0.24s ease;
+}
+
+html.overlay-transparent,
+body.overlay-transparent {
+  background: transparent !important;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+}
+
+/* Tactile Stacked-Paper Card (Slice 4A) */
+.paper-card {
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-bottom: 4px solid var(--lip);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+/* Chunky Duolingo-inspired 3D Tactile Button */
+.btn-tactile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--btn-bg);
+  color: var(--btn-tx);
+  border: 0;
+  border-bottom: 4px solid var(--btn-lip);
+  border-radius: 11px;
+  padding: 10px 16px;
+  font-weight: 800;
+  font-size: 13.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.08s ease, border-bottom-width 0.08s ease, filter 0.14s ease;
+}
+.btn-tactile:hover {
+  filter: brightness(1.05);
+}
+.btn-tactile:active {
+  transform: translateY(3px);
+  border-bottom-width: 1px;
+}
+
+.btn-3d {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  user-select: none;
+  border: 1.5px solid var(--border);
+  border-bottom: 3px solid var(--lip);
+  transition: transform 0.08s ease, border-bottom-width 0.08s ease, filter 0.14s ease;
+}
+.btn-3d:hover {
+  filter: brightness(1.04);
+}
+.btn-3d:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+}
+.btn-3d:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn-parchment {
+  background: var(--surface);
+  color: var(--tx);
+}
+.btn-gold {
+  background: var(--btn-bg);
+  color: var(--btn-tx);
+  border-color: var(--gold);
+  border-bottom-color: var(--btn-lip);
+}
+
+/* Glossy 3D Wax Seal Grade Stamp (Slice 4D) */
+.wax-seal {
+  width: 56px;
+  height: 56px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 28px;
+  line-height: 1;
+  background: radial-gradient(circle at 35% 30%, #E85555, #AD2424 68%, #741212);
+  color: #FFF4DF;
+  border: 3px dashed rgba(255, 222, 175, 0.52);
+  box-shadow: 0 5px 12px rgba(120, 20, 20, 0.36), inset 0 2px 4px rgba(255, 255, 255, 0.28);
+}
+.wax-seal.seal-gold {
+  background: radial-gradient(circle at 35% 30%, #F7CB54, #C48B1A 70%, #8A5E08);
+  color: #211504;
+  box-shadow: 0 5px 14px rgba(180, 120, 10, 0.4), inset 0 2px 4px rgba(255, 255, 255, 0.35);
+}
+
+/* Magic UI Border Beam on Pinned Coach Quest Note */
+@property --beam-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes beam-rotate {
+  to {
+    --beam-angle: 360deg;
+  }
+}
+.quest-note {
+  background: var(--quest-bg);
+  color: var(--quest-tx);
+  border: 2px solid var(--quest-border);
+  border-bottom: 6px solid rgba(0, 0, 0, 0.32);
+  border-radius: 14px;
+  position: relative;
+  box-shadow: var(--shadow);
+}
+.quest-note-beam::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 14px;
+  padding: 2px;
+  background: conic-gradient(from var(--beam-angle), transparent 0deg, transparent 285deg, var(--quest-ac) 330deg, var(--frost-bright) 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: beam-rotate 6s linear infinite;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

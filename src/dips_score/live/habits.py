@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import datetime
 
-from ..scoring import usable
+from ..model import usable
 from .summary import MASHING, gear_level
 from .worth import leveled
 

@@ -1,37 +1,52 @@
-"""The Debrief tab's page, painted from a DebriefView (see dips_score/debrief.py): the score and verdict, the one
-fix on the plate, the main measures and where the points went; on the right, the run's fights as a grid with the ones to
-review circled in highlighter.
+"""The Debrief tab's page, painted from a v1.3.0 DebriefView: the hero grade and verdict, the primary HOW coaching
+habit on the plate, the 5 role pillars, points breakdown, and the right-hand 3-Moment Replay & Strengths column."""
+from __future__ import annotations
 
-Sizes follow docs/design/mockups/debrief.html (CSS px). The shared parts (hero, plate, bar rows, drawer, hand marks)
-come from kit.py; each paints itself, and the same pass measures its height for a width, so text wraps the way it is
-drawn.
-"""
 import math
+import tempfile
+from pathlib import Path
 
-from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QPushButton, QScrollArea, QSizePolicy, QSpacerItem, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtCore import QEasingCurve, QRectF, Qt, QUrl, QVariantAnimation, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QPainter
+from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QSpacerItem, QVBoxLayout, QWidget
 
-from ..debrief import (DebriefView, FightCell, bar_fraction, breakdown_title, circle_fraction, display_name, note_alpha,
-                       route_alpha)
+from ..debrief import DebriefView, bar_fraction, breakdown_title, display_name
 from . import theme
-from .kit import (HEAD_H, MINUS, BarRow, BarRows, Drawer, Hero, KeyFigures, Part, Plate, adv, baseline, box, draw_hand_circle,
-                  draw_hand_note, draw_label_tab, draw_page_head, elide, font, halo_text, hand_font, line,
-                  preview_tag, rule, text_at, wrapped)
+from .kit import (
+    HEAD_H,
+    MINUS,
+    BarRow,
+    BarRows,
+    Drawer,
+    Hero,
+    KeyFigures,
+    Part,
+    Plate,
+    adv,
+    baseline,
+    box,
+    draw_label_tab,
+    draw_page_head,
+    elide,
+    font,
+    line,
+    rule,
+    text_at,
+    wrapped,
+)
 from .theme import tok
 
-NARROW = 1420        # the mock-up's breakpoint (window width): a smaller hero below it
-FIGHTS_W = 460       # the right-hand column
-EDGE = 16            # the page's right margin, lent to the fights column for edge circles and the grid's scroll bar
-LEFT_MIN = 480       # the left column never gets narrower (the page scrolls sideways instead)
-ENTRANCE_MS = 900     # the one entrance: ticker, bars, circles, note; p runs 0..1, 1 is the settled page
-PREVIEW = ("Rotation",)   # measures still being worked out
+NARROW = 1420
+HIGHLIGHTS_W = 460
+FIGHTS_W = HIGHLIGHTS_W
+EDGE = 16
+LEFT_MIN = 480
+ENTRANCE_MS = 900
+TARGET_SCORE = 85.0
 
 
-# ---------------------------------------------------------------------------- the debrief's own parts
 class MeasureBars(Part):
-    """Effectiveness: the main measures as bars, with the 90 target marked"""
+    """Five role pillars as horizontal bars with the 85 Strong-band target tick."""
 
     def __init__(self):
         super().__init__()
@@ -45,11 +60,12 @@ class MeasureBars(Part):
         if p:
             rule(p, 0, 0, w, tok("ln"))
         y = 1 + 12
-        draw_label_tab(p, 0, y, "Effectiveness")
+        draw_label_tab(p, 0, y, "Role pillars")
         y += 25 + 8
-        bx, bw = 174, max(0, w - 298)   # columns: 160 name, 14 gap, the bar, 14 gap, 110 value
+        name_col = 224
+        bx, bw = name_col + 14, max(40, w - (name_col + 14 + 124))
         nf, vf, rf, sf = font(14, 500), font(30, 700, num=True), font(11), font(11, 500)
-        r1, r2 = 14 * 1.4, 11 * 1.4 - 2    # the name row; the reason row tucks up 2px
+        r1, r2 = 14 * 1.4, 11 * 1.4 - 2
         for k, m in enumerate(self.view.measures):
             if k:
                 if p:
@@ -57,48 +73,51 @@ class MeasureBars(Part):
                 y += 1
             y += 5
             if p:
-                nw = line(p, nf, tok("tx"), 0, y, r1, m.name)
-                if m.name in PREVIEW:
-                    preview_tag(p, nw + 8, y + r1 / 2, "preview")
+                line(p, nf, tok("tx"), 0, y, r1, elide(nf, m.name, name_col))
                 by = y + (r1 - 10) / 2
                 p.fillRect(QRectF(bx, by, bw, 10), tok("track"))
-                p.fillRect(QRectF(bx, by, bw * max(0.0, min(100.0, m.score or 0)) / 100 * bar_fraction(self.p, k), 10),
-                           tok(m.ink))
-                p.fillRect(QRectF(bx + bw * 0.9, by - 4, 2, 18), tok("tx"))
+                p.fillRect(
+                    QRectF(bx, by, bw * max(0.0, min(100.0, m.score or 0)) / 100 * bar_fraction(self.p, k), 10),
+                    tok(m.ink),
+                )
+                p.fillRect(QRectF(bx + bw * (TARGET_SCORE / 100.0), by - 4, 2, 18), tok("tx"))
                 line(p, rf, tok("mu"), bx, y + r1 - 2, 11 * 1.4, elide(rf, m.reason, bw))
                 score = "–" if m.score is None else f"{m.score:.0f}"
                 base = baseline(vf, y + (r1 + r2 - 30) / 2, 30)
                 sw = text_at(p, vf, tok("tx"), w - adv(vf, score), base, score)
-                note = "on target" if m.on_target else "below 90"
+                note = "on target" if m.on_target else "below 85"
                 text_at(p, sf, tok("mu"), w - sw - 6 - adv(sf, note), base, note)
             y += r1 + r2 + 5
         return y + 12
 
 
 class Breakdown(BarRows):
-    """Where your points went: a bar per category, as long as the points it lost, then the points earned.
-    Its All categories drawer (every category of the card, and the hybrid bonus) opens under Earned."""
+    """Where points were lost across the 5 pillars, with an All pillars drawer."""
+    name_w, bar_w = 238, 200
 
     def __init__(self):
         super().__init__()
         self.view = DebriefView()
         self.open = False
-        self.toggle = Drawer("All categories", parent=self)    # on the tab's line, so the shut drawer takes no height
+        self.toggle = Drawer("All pillars", parent=self)
         self.toggle.toggled.connect(self._open)
 
     def set_view(self, view: DebriefView, whose: str):
-        """whose: "your", or "Anna's" """
         self.view = view
         most = max((lost.points for lost in view.lost), default=0) or 1
-        rows = [BarRow(display_name(lost.name), f"{MINUS}{lost.points:.1f}", lost.points / most, lost.ink)
-                for lost in view.lost]
-        if view.bonus > 0:          # so the rows add up to Earned
-            rows.append(BarRow("Hybrid bonus", f"+{view.bonus:.1f}", 0, "tx"))
+        rows = [
+            BarRow(display_name(lost.name), f"{MINUS}{lost.points:.1f}", lost.points / most, lost.ink)
+            for lost in view.lost
+        ]
         self.title = breakdown_title(view.earned, rows, whose)
-        self.lead = view.auto_share
+        self.lead = (view.penalty_note, 0.0) if view.penalty_note else None
         self.toggle.set_count(len(view.categories))
         self.toggle.setVisible(bool(view.categories))
-        self.set(rows, (f"Earned · {view.earned} of 100", str(view.earned)))
+        total_label = f"Raw score · {view.earned} of 100"
+        if view.penalty_steps > 0:
+            rungs = "rung" if view.penalty_steps == 1 else "rungs"
+            total_label += f" ({MINUS}{view.penalty_steps} death {rungs} to {view.grade})"
+        self.set(rows, (total_label, str(view.earned)))
         self._place()
 
     def resizeEvent(self, ev):
@@ -106,7 +125,6 @@ class Breakdown(BarRows):
         super().resizeEvent(ev)
 
     def _place(self):
-        # right of the tab; alone (nothing judged), it is the section's header
         self.toggle.move(self.width() - self.toggle.width() if self.view.measures else 0, 13)
 
     def _open(self, open_: bool):
@@ -115,7 +133,7 @@ class Breakdown(BarRows):
 
     def draw(self, p, w, open_: bool | None = None):
         open_ = self.open if open_ is None else open_
-        if not self.view.measures:       # nothing judged: only the drawer, so every category and why is still there
+        if not self.view.measures:
             if p:
                 rule(p, 0, 0, w, tok("ln"))
             y = 1 + 12 + 25
@@ -124,293 +142,216 @@ class Breakdown(BarRows):
         return self._drawer(p, w, y) + 12 if open_ else y
 
     def _drawer(self, p, w, y) -> float:
-        """one ruled row per category in the card's order (name, score, weight or why it's info only), then
-        the hybrid bonus"""
         v = self.view
-        nf, vf, df = font(15), font(15, 700, num=True), font(13)
-        rows = [(display_name(c.name), "–" if c.unavailable else f"{c.score:.0f}",
-                 f"info only · {c.unavailable}" if c.unavailable else
-                 f"{'info only' if c.info_only else f'weight {c.weight}'} · {c.summary}", c.info_only)
-                for c in v.categories]
-        if v.bonus > 0:
-            rows.append(("Hybrid bonus", f"+{v.bonus:.1f}", v.bonus_note, False))
+        nf, vf, df = font(14), font(15, 700, num=True), font(13)
+        rows = [
+            (
+                display_name(c.name),
+                "–" if c.unavailable or c.score is None else f"{c.score:.0f}",
+                c.summary,
+                c.unavailable,
+            )
+            for c in v.categories
+        ]
         for name, score, detail, dim in rows:
             if p:
                 rule(p, 0, y, w, tok("ln"))
-            y += 1 + 3
+            y += 1 + 4
             ink = tok("mu") if dim else tok("tx")
             if p:
-                line(p, nf, ink, 0, y, 18, elide(nf, name, 150))
-                line(p, vf, ink, 200 - adv(vf, score), y, 18, score)
-            y += max(18.0, wrapped(p, df, tok("mu"), 220, y, max(0, w - 220), 18, detail)) + 3
+                line(p, nf, ink, 0, y, 18, elide(nf, name, 224))
+                line(p, vf, ink, 268 - adv(vf, score), y, 18, score)
+            y += max(18.0, wrapped(p, df, tok("mu"), 282, y, max(40, w - 282), 18, detail)) + 4
         return y
 
 
-COLS, CELL_W, CELL_H = 8, 54, 75
-NOTE_H = 34          # the band above the grid for the hand-written note
-PAD = 6              # either side of the grid: room for the circles on its edge columns
-GRID_VIEW = 608      # past 8 rows the grid scrolls, in a view this tall
-RX, RY = 31, 26      # a circle's radii
-
-
-class FightGrid(QWidget):
-    """the run's fights, 8 to a row: number, time, score and grade, a square on bosses. The fights to review are
-    circled in highlighter, joined by a route, with a hand-written note pointing at the first. Click a fight (or
-    Tab to the grid, move with the arrows and press Space or Enter) to pick it."""
-    picked = pyqtSignal(int)
+class HighlightsCard(Part):
+    """Paints the 3-Moment Replay Strip and Top Verified Strengths in the right-hand column."""
 
     def __init__(self):
         super().__init__()
-        self.cells: list[FightCell] = []
-        self.review: list[int] = []
-        self.focus = 0                  # the cell the keyboard is on
-        self.p = 1.0                    # the entrance's progress (circles, then the note)
-        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.view = DebriefView()
 
-    def set_cells(self, cells: list[FightCell], review: list[int]) -> None:
-        self.cells, self.review = cells, review
-        self.focus = min(self.focus, max(0, len(cells) - 1))
-        self.setFixedSize(2 * PAD + COLS * CELL_W, NOTE_H + math.ceil(len(cells) / COLS) * CELL_H)
-        self.update()
+    def set_view(self, view: DebriefView):
+        self.view = view
+        self.changed()
 
-    def cell_rect(self, k: int) -> QRectF:
-        return QRectF(PAD + k % COLS * CELL_W, NOTE_H + k // COLS * CELL_H, CELL_W, CELL_H)
+    def draw(self, p, w):
+        v = self.view
+        if not v.three_moments and not v.strengths:
+            return 0.0
+        y = 0.0
+        kf = font(11, 700, num=True, spacing=0.12)
+        tf = font(15, 600)
+        bf = font(13)
 
-    def circle_at(self, k: int) -> QPointF:
-        """the middle of cell k's score digits"""
-        r, f = self.cell_rect(k), font(21, 700, num=True)
-        return QPointF(r.center().x(), baseline(f, r.y() + 31, 24) - QFontMetricsF(f).capHeight() / 2)
+        if v.three_moments:
+            draw_label_tab(p, 0, y, "Three key moments")
+            y += 25 + 10
+            for m in v.three_moments[:3]:
+                kind = str(m.get("label") or m.get("kind") or "Moment").upper()
+                title = str(m.get("title") or "")
+                detail = str(m.get("detail") or m.get("body") or m.get("summary") or "")
+                inner_w = max(80.0, w - 28.0)
+                th = wrapped(None, tf, tok("tx"), 0, 0, inner_w, 20, title) if title else 0.0
+                dh = wrapped(None, bf, tok("tx2"), 0, 0, inner_w, 18, detail) if detail else 0.0
+                card_h = 12 + 14 + (4 + th if th else 0) + (4 + dh if dh else 0) + 12
+                if p:
+                    box(p, QRectF(0, y, w, card_h), tok("ln"), tok("panel"))
+                    line(p, kf, tok("gold"), 14, y + 11, 14, elide(kf, kind, inner_w))
+                    cy = y + 11 + 16
+                    if title:
+                        cy += wrapped(p, tf, tok("tx"), 14, cy, inner_w, 20, title) + 4
+                    if detail:
+                        wrapped(p, bf, tok("tx2"), 14, cy, inner_w, 18, detail)
+                y += card_h + 10
 
-    def cell_at(self, pos: QPointF) -> int | None:
-        x, y = pos.x() - PAD, pos.y() - NOTE_H
-        k = int(y // CELL_H) * COLS + int(x // CELL_W)
-        return k if 0 <= x < COLS * CELL_W and y >= 0 and k < len(self.cells) else None
+        if v.strengths:
+            y += 6
+            if p:
+                rule(p, 0, y, w, tok("ln"))
+            y += 13
+            draw_label_tab(p, 0, y, "Verified strengths")
+            y += 25 + 8
+            for s in v.strengths[:3]:
+                if p:
+                    line(p, font(14, 700), tok("gS"), 0, y, 19, "+")
+                y += wrapped(p, bf, tok("tx"), 16, y, max(60.0, w - 16.0), 19, s) + 6
 
-    def mousePressEvent(self, ev):
-        k = self.cell_at(ev.position())
-        if k is not None:
-            self.focus = k
-            self.update()
-            self.picked.emit(self.cells[k].index)
-
-    def keyPressEvent(self, ev):
-        step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1, Qt.Key.Key_Up: -COLS, Qt.Key.Key_Down: COLS}.get(ev.key())
-        if step and 0 <= self.focus + step < len(self.cells):
-            self.focus += step
-            self.update()
-            scroll = self.parentWidget() and self.parentWidget().parentWidget()    # the viewport's scroll area
-            if isinstance(scroll, QScrollArea):
-                c = self.cell_rect(self.focus).center()
-                scroll.ensureVisible(round(c.x()), round(c.y()), 0, CELL_H // 2 + 2)
-        elif ev.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.cells:
-            self.picked.emit(self.cells[self.focus].index)
-        else:
-            super().keyPressEvent(ev)
-
-    def focusInEvent(self, ev):
-        self.update()
-        super().focusInEvent(ev)
-
-    def focusOutEvent(self, ev):
-        self.update()
-        super().focusOutEvent(ev)
-
-    def paintEvent(self, _ev):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        grid = QRectF(PAD, NOTE_H, COLS * CELL_W, self.height() - NOTE_H)
-        # 1. grounds and hairlines (right and bottom of each cell), in the gold frame
-        p.fillRect(grid, tok("panel"))
-        for k in range(len(self.cells)):
-            r = self.cell_rect(k)
-            p.fillRect(QRectF(r.right() - 1, r.y(), 1, CELL_H), tok("ln"))
-            p.fillRect(QRectF(r.x(), r.bottom() - 1, CELL_W, 1), tok("ln"))
-        box(p, grid, tok("gold"))
-        # 2. the highlighter: circles, the route between them, a cross where you died; under the text
-        hl = tok("hl")
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        ks = [k for k, c in enumerate(self.cells) if c.index in self.review]
-        cs = [self.circle_at(k) for k in ks]
-        for j, c in enumerate(cs):
-            draw_hand_circle(p, QRectF(c.x() - RX, c.y() - RY, 2 * RX, 2 * RY), hl, -5 if j % 2 == 0 else 4,
-                             circle_fraction(self.p, j))
-        late = route_alpha(self.p)
-        p.setOpacity(0.6 * late)
-        p.setPen(QPen(hl, 1.6, cap=Qt.PenCapStyle.RoundCap))
-        for j, (a, b) in enumerate(zip(cs, cs[1:])):
-            d = b - a
-            t = 1 / math.hypot(d.x() / RX, d.y() / RY)     # the share of a→b inside each circle
-            if t > 0.45:            # neighbours: the circles touch, no room for a route
-                continue
-            s, e = a + d * t, b - d * t
-            route = QPainterPath(s)
-            route.quadTo((s + e) / 2 + QPointF(-d.y(), d.x()) * (0.18 if j % 2 else -0.18), e)   # bowed, alternately
-            p.drawPath(route)
-        p.setOpacity(late)
-        p.setPen(QPen(hl, 2.4, cap=Qt.PenCapStyle.RoundCap))
-        for k, c in zip(ks, cs):
-            if self.cells[k].died:
-                x, y = c.x() - 24, c.y() + 14
-                p.drawLine(QPointF(x, y), QPointF(x + 8, y + 8))
-                p.drawLine(QPointF(x + 8, y), QPointF(x, y + 8))
-        p.setOpacity(1)
-        self._note(p, cs[0] if cs else None)
-        # 3. the cells' text, each run haloed in panel
-        nf, sf, gf = font(11, 500, num=True), font(21, 700, num=True), font(14, 700, num=True)
-        for k, c in enumerate(self.cells):
-            r = self.cell_rect(k)
-            x, y = r.x() + 5, r.y() + 4
-            halo_text(p, nf, tok("mu"), x, baseline(nf, y, 12), str(c.index + 1))
-            halo_text(p, nf, tok("mu"), x, baseline(nf, y + 12, 13), c.at)
-            base = baseline(sf, y + 27, 24)
-            if c.score is None:     # nothing judged in this fight
-                halo_text(p, sf, tok("mu"), x, base, "–")
-            else:
-                ink = theme.grade_color(c.grade)
-                w = halo_text(p, sf, ink, x, base, str(c.score))
-                halo_text(p, gf, ink, x + w + 2, base, c.grade)
-            if c.boss:
-                p.fillRect(QRectF(r.right() - 11, r.y() + 5, 6, 6), tok("tx"))
-        if self.hasFocus() and self.cells:
-            box(p, self.cell_rect(self.focus), tok("hl"), width=2)
-
-    def _note(self, p: QPainter, first: QPointF | None):
-        """"review these 4" in Caveat above the grid, with an arrow to the first circle"""
-        if self.review:
-            s = f"review these {len(self.review)}"
-        elif self.cells and all(c.score is not None for c in self.cells):
-            s = "every fight 90+"
-        else:
-            return
-        tw, base = adv(hand_font(), s), NOTE_H - 12
-        cx = first.x() if first else PAD + 297     # no circle: where the mock-up's first one is
-        side = 1 if cx - 61 - tw >= PAD else -1     # the note left of the circle, or right of it near the left edge
-        x = min(max(cx - 61 - tw if side > 0 else cx + 61, PAD), PAD + COLS * CELL_W - tw)
-        p.setOpacity(note_alpha(self.p))
-        to = None if first is None else QPointF(first.x() - 7 * side, first.y() - RY - 6)
-        draw_hand_note(p, s, QPointF(x, base), to)
-        p.setOpacity(1)
+        return y + 8
 
 
-class FightsColumn(QWidget):
-    """the right-hand column: the header and grade key, then the FightGrid (in a scroll area past 8 rows)"""
-    KEY = (("S", "S", 90), ("A", "A", 80), ("B", "B C", 60), ("D", "D", 45))
+class HighlightsColumn(QWidget):
+    """Right-hand column holding the 3-Moment Replay Strip, Verified Strengths, and HTML deck launcher."""
 
     def __init__(self):
         super().__init__()
-        self.setFixedWidth(FIGHTS_W + EDGE)
-        self.n = 0
-        self.grid = FightGrid()
-        self.scroll = QScrollArea()
-        self.scroll.setWidget(self.grid)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFixedWidth(HIGHLIGHTS_W + EDGE)
+        self.html_deck = ""
+        self.slug = "dungeon_report"
+        self.card = HighlightsCard()
+        self.deck_btn = QPushButton("Open 8-slide HTML presentation")
+        self.deck_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.deck_btn.clicked.connect(self._open_html_deck)
+        self.deck_btn.hide()
+
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(28 - PAD, 61, 0, 0)      # under the header (12 + 26 + 6) and the key (17)
-        lay.addWidget(self.scroll)
+        lay.setContentsMargins(24, 14, EDGE, 14)
+        lay.setSpacing(12)
+        lay.addWidget(self.deck_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addWidget(self.card)
         lay.addStretch(1)
-        self.set_cells([], [])
 
-    def set_cells(self, cells: list[FightCell], review: list[int]):
-        self.n = len(cells)
-        self.grid.set_cells(cells, review)
-        self.scroll.setFixedHeight(min(self.grid.height(), NOTE_H + GRID_VIEW))
-        self.scroll.setVisible(bool(cells))
+    def set_view(self, view: DebriefView, title: str):
+        self.html_deck = view.html_deck
+        safe = "".join(ch if ch.isalnum() else "_" for ch in (title or "report").lower()).strip("_") or "report"
+        self.slug = safe
+        self.deck_btn.setVisible(bool(self.html_deck))
+        self.card.set_view(view)
+        self.setVisible(bool(view.three_moments or view.strengths or view.html_deck))
         self.update()
+
+    def _open_html_deck(self):
+        if not self.html_deck:
+            return
+        out_dir = Path(tempfile.gettempdir()) / "projectArthas_decks"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_file = out_dir / f"{self.slug}_presentation.html"
+        out_file.write_text(self.html_deck, encoding="utf-8")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_file)))
 
     def paintEvent(self, _ev):
         p = QPainter(self)
         p.fillRect(QRectF(0, 0, 1, self.height()), tok("ln"))
-        hf = font(22, 700, num=True, spacing=0.04)
-        base = baseline(hf, 12, 22 * 1.2)
-        x = 28 + text_at(p, hf, tok("tx"), 28, base, f"FIGHTS · {self.n} ")
-        if not self.n:
-            return
-        text_at(p, font(15, 700, num=True, spacing=0.04), tok("mu"), x, base, "· CIRCLED = REVIEW FIRST")
-        bf, kf = font(14, 700, num=True, spacing=0.04), font(12, 600, num=True, spacing=0.04)
-        base, x = baseline(bf, 12 + 22 * 1.2 + 6, 17), 28
-        for grade, letters, low in self.KEY:
-            ink = theme.grade_color(grade)
-            x += text_at(p, bf, ink, x, base, letters)
-            x += text_at(p, kf, ink, x, base, f" ≥{low}") + 14
-        p.fillRect(QRectF(x, base - 7, 7, 7), tok("tx"))
-        text_at(p, kf, tok("mu"), x + 11, base, "boss")
 
 
 class DebriefPage(QWidget):
-    """the title and meta line, then the debrief on the left and the fights on the right"""
+    """The title and meta line, then the debrief on the left and key moments + strengths on the right."""
     zoom = pyqtSignal(float, float)
-    picked = pyqtSignal(int)          # a fight's index, or -1 for the whole run
+    picked = pyqtSignal(int)
 
     def __init__(self):
         super().__init__()
         self.title = self.sub = ""
         self.show_me: tuple[float, float] | None = None
         self.narrow = None
-        self.settings: dict = {}        # the app's (shared), for "motion"
-        self.shown = None               # what the entrance last ran for
-        self.entrance = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=ENTRANCE_MS,
-                                          easingCurve=QEasingCurve.Type.OutQuart)
+        self.settings: dict = {}
+        self.shown = None
+        self.entrance = QVariantAnimation(
+            self,
+            startValue=0.0,
+            endValue=1.0,
+            duration=ENTRANCE_MS,
+            easingCurve=QEasingCurve.Type.OutQuart,
+        )
         self.entrance.valueChanged.connect(self.set_progress)
         self.view, self.whose = DebriefView(), "your"
-        self.hero, self.plate = Hero(), Plate("Fix this first")
+        self.hero, self.plate = Hero(), Plate("Priority habit")
         self.measures, self.breakdown = MeasureBars(), Breakdown()
         self.plate.clicked.connect(lambda: self.show_me and self.zoom.emit(*self.show_me))
+
         self.top = QWidget()
         self.top.setFixedHeight(HEAD_H)
         self.top.setContentsMargins(0, 0, EDGE, 0)
-        self.head = QHBoxLayout(self.top)      # right of the title: Whole run, and room for the player picker
+        self.head = QHBoxLayout(self.top)
         self.head.setContentsMargins(0, 0, 0, 0)
         self.head.addStretch(1)
-        self.whole = QPushButton("Whole run")  # while one fight's debrief shows
+        self.whole = QPushButton("Whole run")
         self.whole.hide()
         self.whole.clicked.connect(lambda: self.picked.emit(-1))
         self.head.addWidget(self.whole, 0, Qt.AlignmentFlag.AlignTop)
+
         self.hero_row = QHBoxLayout()
         self.hero_row.setContentsMargins(0, 14, 0, 16)
         self.hero_row.addWidget(self.hero, 0, Qt.AlignmentFlag.AlignTop)
         self.hero_row.addWidget(self.plate, 1, Qt.AlignmentFlag.AlignTop)
-        self.hero_row.addStretch(0)   # the plate hidden: the hero keeps its width (and wraps at it) on the left
+        self.hero_row.addStretch(0)
+
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 28, 0)
         left.setSpacing(0)
         left.addLayout(self.hero_row)
-        self.combat = KeyFigures()      # the second tier, for the whole run: time in combat (debrief.combat_figures)
+        self.combat = KeyFigures()
         left.addWidget(self.combat)
         left.addSpacing(16)
         left.addWidget(self.measures)
         left.addWidget(self.breakdown)
         left.addItem(QSpacerItem(LEFT_MIN, 0, QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Expanding))
-        self.fights = FightsColumn()
-        self.fights.grid.picked.connect(self.picked)
+
+        self.highlights = HighlightsColumn()
         cols = QHBoxLayout()
         cols.setSpacing(0)
         cols.addLayout(left, 1)
-        cols.addWidget(self.fights)
+        cols.addWidget(self.highlights)
+
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 4, 0, 0)     # the tab bar is the air above; EDGE on the right, inside the parts
+        lay.setContentsMargins(16, 4, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(self.top)
         lay.addLayout(cols, 1)
         self._fit()
 
-    def show_view(self, view: DebriefView, title: str, sub: str, show_me: tuple[float, float] | None = None,
-                  whose: str = "your", one_fight: bool = False):
-        """show_me: the (start, end) "Show me on the timeline" zooms to; whose: "your", or "Anna's";
-        one_fight: the view is one fight's, so offer the way back to the whole run"""
+    def show_view(
+        self,
+        view: DebriefView,
+        title: str,
+        sub: str,
+        show_me: tuple[float, float] | None = None,
+        whose: str = "your",
+        one_fight: bool = False,
+    ):
         self.title, self.sub = title, sub
         self.whole.setVisible(one_fight)
         self.view, self.whose = view, whose
         self.show_me = show_me if view.fix else None
-        self.fights.set_cells(view.fights, view.review)
+        self.highlights.set_view(view, title)
         self._fill()
-        self.plate.setVisible(view.grade != "-")          # nothing judged (or no run): nothing to fix either
-        self.measures.setVisible(bool(view.measures))    # an empty or unjudgeable card: nothing to measure
-        self.breakdown.setVisible(bool(view.categories))  # but its categories stay listed
+        self.plate.setVisible(view.grade != "-")
+        self.measures.setVisible(bool(view.measures))
+        self.breakdown.setVisible(bool(view.categories))
         self._wrap_next()
         self.update()
-        key = (title, sub, whose, one_fight)      # a new run, fight or player; not a redraw of the same one
+        key = (title, sub, whose, one_fight)
         if key != self.shown:
             self.shown = key
             self.entrance.stop()
@@ -420,22 +361,40 @@ class DebriefPage(QWidget):
                 self.entrance.start()
 
     def _fill(self):
-        """the view into the parts, at the page's size"""
         v, fix = self.view, self.view.fix
         for part in (self.hero, self.plate, self.measures, self.breakdown):
             part.narrow = self.narrow
-        self.hero.set(v.total, None if v.grade == "-" else v.grade, None, None, v.verdict or v.note)
-        self.plate.set(fix.title if fix else "Nothing to fix this run.",
-                       f"{MINUS}{fix.points:.1f} points" if fix else None,
-                       " · ".join(filter(None, (display_name(fix.category), fix.damage))) if fix else None,
-                       "Show me on the timeline" if self.show_me else None,
-                       [(nx.title, f"{MINUS}{nx.points:.1f} {display_name(nx.category)}") for nx in v.next_fixes])
+        self.hero.set(
+            v.total,
+            None if v.grade == "-" else v.grade,
+            v.caption or None,
+            None,
+            v.verdict or v.note,
+        )
+        if fix:
+            body_parts = [p for p in (fix.culprit, fix.how, f"Target: {fix.payoff}" if fix.payoff else "") if p]
+            price = f"{MINUS}{fix.points:.1f} points" if fix.points > 0 else None
+            self.plate.set(
+                fix.title,
+                price,
+                display_name(fix.category),
+                "Show me on the timeline" if self.show_me else None,
+                [
+                    (
+                        nx.title,
+                        (f"{MINUS}{nx.points:.1f} " if nx.points > 0 else "") + display_name(nx.category),
+                    )
+                    for nx in v.next_fixes
+                ],
+                body=" ".join(body_parts) or None,
+            )
+        else:
+            self.plate.set("No major mechanical leaks detected.", None, None, None, [])
         self.measures.set_view(v)
         self.breakdown.set_view(v, self.whose)
 
     def set_progress(self, p: float):
-        """the entrance's p (1: settled) to the parts that animate"""
-        for part in (self.hero, self.measures, self.breakdown, self.fights.grid):
+        for part in (self.hero, self.measures, self.breakdown):
             part.p = p
             part.update()
 
@@ -445,12 +404,12 @@ class DebriefPage(QWidget):
         super().resizeEvent(ev)
 
     def _wrap_next(self):
-        """wrap the plate's next fixes, as the mock-up does, when the page (drawer shut) still fits its height;
-        otherwise they stay one line each"""
         m = self.layout().contentsMargins()
         lw = self.measures.width()
-        rest = ((self.measures.heightForWidth(lw) if self.measures.isVisibleTo(self) else 0)
-                + (math.ceil(self.breakdown.draw(None, lw, open_=False)) if self.breakdown.isVisibleTo(self) else 0))
+        rest = (
+            (self.measures.heightForWidth(lw) if self.measures.isVisibleTo(self) else 0)
+            + (math.ceil(self.breakdown.draw(None, lw, open_=False)) if self.breakdown.isVisibleTo(self) else 0)
+        )
         plate = math.ceil(self.plate.draw(None, self.plate.width(), wrap=True)) if self.plate.isVisibleTo(self) else 0
         need = m.top() + HEAD_H + 14 + max(self.hero.heightForWidth(self.hero.width()), plate) + 16 + rest + m.bottom()
         wrap = need <= (self.parentWidget() or self).height()
@@ -459,7 +418,6 @@ class DebriefPage(QWidget):
             self.plate.changed()
 
     def _fit(self):
-        """the mock-up's narrow hero below a 1420px window"""
         narrow = self.window().width() < NARROW
         if narrow == self.narrow:
             return
@@ -470,7 +428,7 @@ class DebriefPage(QWidget):
 
     def paintEvent(self, _ev):
         p = QPainter(self)
-        if not theme.TEXTURE:       # the page sits on bg, like the mock-up's main column
+        if not theme.TEXTURE:
             p.fillRect(self.rect(), tok("bg"))
         m = self.layout().contentsMargins()
         x, top = m.left(), m.top()

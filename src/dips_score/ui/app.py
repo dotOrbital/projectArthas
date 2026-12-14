@@ -27,8 +27,6 @@ from ..debrief import DebriefView
 from ..fight_view import READING, Presses, press_reason, presses as fight_presses, run_window
 from ..model.roster import Overrides
 from ..profile_view import build_profile, combat_shares, mine, run_row
-from ..scoring.classes import load_upkeep
-from ..scoring.score import load_weights
 from ..sources.savedvars import Run, load_char
 from . import settings as app_settings
 from . import share, texture, theme
@@ -49,7 +47,6 @@ from .fightsview import FightDetail, FightList
 from .habitsview import HabitsPage
 from .live_ui import LiveController
 from .profileview import ProfilePage
-from .weights import WeightsDialog
 
 RUN_ROLE = Qt.ItemDataRole.UserRole
 
@@ -181,7 +178,6 @@ class Window(QMainWindow):
             view.customContextMenuRequested.connect(lambda pos, v=view: self._rename_menu(v, pos))
         self.share_folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation),
                                  "projectArthas")
-        self.weights: WeightsDialog | None = None
         self.settings_dialog: SettingsDialog | None = None
         # opened from the tray: share the controller's settings, so changes here reach the overlay
         self.settings = live.settings if live else app_settings.load(paths)
@@ -190,8 +186,6 @@ class Window(QMainWindow):
         self._sync_look_buttons()
         QGuiApplication.styleHints().colorSchemeChanged.connect(
             lambda *_: self._set_look() if self.settings["mode"] == "auto" else None)
-        self.rescore_timer = QTimer(singleShot=True, interval=120)   # sliders move fast: score once they pause
-        self.rescore_timer.timeout.connect(self._rescore)
 
         # ---- right: the dungeon page, or a run's tabs
         self.dungeon = DungeonPage()
@@ -355,7 +349,12 @@ class Window(QMainWindow):
         had = set(self.by_id)
         try:
             chosen = self.selected_saved if self.selected_saved and self.selected_saved.exists() else None
-            self.saved, self.runs = analysis.load_saved(self.paths, saved=chosen, char_guid=self.selected_guid)
+            self.saved, self.runs = analysis.load_saved(
+                self.paths,
+                saved=chosen,
+                char_guid=self.selected_guid,
+                include_combat_logs=(chosen is None),
+            )
         except Exception as e:  # a half-written file while the game is saving: try again shortly
             self.read_ok = False
             self._status(f"Couldn't read the saved file yet ({e}); retrying.")
@@ -404,14 +403,17 @@ class Window(QMainWindow):
         self.tree.blockSignals(False)
         select = fresh or select        # a new visit opens by itself, over the one you were on
         if not self.runs:
-            self._status(f"No runs yet. Looking in {self.paths.accounts}" if self.paths.found() else
-                         f"Game folder not found: {self.paths.wow}. Pick it in Settings.")
+            self._status(
+                f"No runs yet. Watching {self.paths.logs}"
+                if self.paths.logs.is_dir() or self.paths.found()
+                else f"Game folder not found: {self.paths.wow}. Pick it in Settings."
+            )
             return
-        if self.raid and not self.tree.topLevelItemCount():    # the add-on records raids only with its Raids option on
-            self._status("No raids recorded. Tick Raids in the add-on's options (/dscore).")
+        if self.raid and not self.tree.topLevelItemCount():
+            self._status("No raids recorded yet.")
             return
-        who = self.paths.character_of(self.saved) if self.saved else "?"
-        self._status(f"{who} · {len(self.runs)} visits · updates when the game saves")
+        who = self.paths.character_of(self.saved) if self.saved else "Combat logs"
+        self._status(f"{who} · {len(self.runs)} visits")
         if select is None:  # the newest visit
             top = self.tree.topLevelItem(0)
             select = top.child(0) if top and top.childCount() else top
@@ -470,7 +472,6 @@ class Window(QMainWindow):
                     sys.stderr.write(err)
                 self.failed.add(key)
         else:
-            analysis.rescore(a)             # the store's were scored with the weights of their day
             self.run_rows[rid] = run_row(a)
             self.scores = {k: v for k, v in self.scores.items() if k[0] != rid}
             if wanted:
@@ -875,7 +876,7 @@ class Window(QMainWindow):
             d.theme_changed.connect(self._set_theme)
             d.texture_changed.connect(lambda: self._set_theme(self.settings["theme"]))
             d.assets_rescanned.connect(lambda: self._set_theme(self.settings["theme"]))
-            d.open_weights.connect(self._open_weights)
+            d.ruleset_changed.connect(self._ruleset_changed)
             d.test_overlay.connect(self.live.show_last)
             d.importing.connect(self._importing)
             d.imported.connect(self._imported)
@@ -948,36 +949,11 @@ class Window(QMainWindow):
             self._picked(self.tree.currentItem())
         self._refresh_labels()
 
-    def _open_weights(self):
-        if self.weights is None:
-            self.weights = WeightsDialog(self.paths, self)
-            self.weights.changed.connect(self.rescore_timer.start)
-        self.weights.show()
-        self.weights.raise_()
-
-    def _rescore(self):
-        """new weights: score every analyzed visit again and redraw what's showing (the pages with scores on them),
-        keeping the Debrief's fight, the Timeline's view and a spell lit from Spells"""
-        for a in self.cache.values():
-            analysis.rescore(a)
-            self.run_rows[a.data.run.id] = run_row(a)
-        self.scores.clear()             # the warmed-up runs' are scored again from disk, once the sliders rest
-        if self.loader.threaded:
-            self.warm_timer.start()
-        self._refresh_labels()
-        if self.stack.currentIndex() == 1 and self.current:
-            fight = self.score.fight
-            view, lit = (self.timeline.v0, self.timeline.v1), (self.timeline.hl_guid, self.timeline.hl_spell)
-            for page in (self.score, self.group, self.timeline_tab):    # the Timeline keeps its scope (same run)
-                page.set_analysis(self.current)
-            if fight >= 0:
-                self.score.show_fight(fight)
-            self.timeline.set_view(*view)
-            self.timeline.highlight(*lit)
-        else:
-            self._picked(self.tree.currentItem())
-        if self.stack.currentIndex() == 5:
-            self._show_profile()
+    def _ruleset_changed(self, _ruleset: str):
+        self.cache.clear()
+        self.scores.clear()
+        self.keys.clear()
+        self.reload()
 
     def _refresh_labels(self):
         for i in range(self.tree.topLevelItemCount()):
@@ -1030,8 +1006,10 @@ class Window(QMainWindow):
 
 
 def score_text(a: Analysis) -> str:
-    """a run's score and grade, for its rail row"""
-    return "" if a.card.empty else f"   {a.card.total:.0f} {a.card.grade}"
+    """a run's v1.3.0 score and grade, for its rail row"""
+    if a.bundle is None:
+        return ""
+    return f"   {a.bundle.beginner.raw_score:.0f} {a.bundle.beginner.final_grade}"
 
 
 def apply_look(paths: Paths, settings: dict):
@@ -1094,9 +1072,7 @@ def run_app(paths: Paths) -> int:
             paths.wow = found
             settings["wow_folder"] = str(found)
             app_settings.save(paths, settings)
-    apply_look(paths, settings)     # after the pick: the dips-Core texture is in the game folder
-    load_weights(paths.weights_file)
-    load_upkeep(paths.classes_file)
+    apply_look(paths, settings)
     w = Window(paths)
     w.show()
     return app.exec()
